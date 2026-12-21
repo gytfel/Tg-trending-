@@ -51,6 +51,10 @@ class Msg:
         self.log.append(("new", text, reply_markup))
         return Msg(self.log, "new")
 
+    async def reply(self, text, reply_markup=None, **kw):
+        self.log.append(("reply", text, reply_markup))
+        return Msg(self.log, "reply")
+
 
 class Thinking:
     def __init__(self, message):
@@ -174,3 +178,18 @@ async def test_flood_control_pauses_updates():
     clock.t += 5
     await live.update("третий кусок")
     assert [e for e in log if e[0] == "caption"][-1][1].startswith("третий кусок")
+
+
+async def test_reply_mode_replies_on_overflow():
+    log: list = []
+    chat = Msg(log, "chat")
+    thinking = Thinking(Msg(log, "thinking"))
+    clock = Clock()
+    live = LiveAnswer(chat, thinking, card_style=True, brand=brand, reply=True, interval=0.8, clock=clock)
+    await live.begin(CARD)
+    clock.t += 1
+    await live.update("слово " * 400)
+    assert ("reply", "✍️", None) in log
+    assert not any(e[0] == "new" for e in log)
+    await live.finish("слово " * 400, "отчёт", "KB")
+    assert log[-1] == ("text", "слово " * 400, "KB")

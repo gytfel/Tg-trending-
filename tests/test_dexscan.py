@@ -33,6 +33,10 @@ def sec_registry(registry):
         ("свежие токены на base", "newpools-base"),
         ("new tokens bsc", "newpools-bsc"),
         ("новые мемкоины на эфире", "newpools-ethereum"),
+        ("новые токены на тон", "newpools-ton"),
+        ("свежие пулы на арбитруме", "newpools-arbitrum"),
+        ("новые токены на BASE", "newpools-base"),
+        ("новые токены на BSC", "newpools-bsc"),
         ("новые на dex", "newpools"),
         ("новые листинги", None),  # это листинги бирж, а не DEX
         ("что растёт", None),
@@ -50,7 +54,7 @@ def test_listings_no_longer_catch_new_tokens():
 
 
 def test_screen_keys_have_no_callback_separator():
-    for chain in (None, *dexscan.NETS):
+    for chain in (None, *dexscan.NETS, "ton", "arbitrum"):
         key = dexscan.screen_key(chain)
         assert ":" not in key and dexscan.is_screen(key) and dexscan.chain_of(key) == chain
     assert not dexscan.is_screen("newpoolsx") and dexscan.chain_of("newpools-mars") is None
