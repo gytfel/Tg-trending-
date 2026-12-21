@@ -102,6 +102,24 @@ async def test_anthropic_refusal():
         await prov.complete("claude-opus-5-5", "s", "p", max_tokens=100)
 
 
+def test_anthropic_error_preserves_http_status():
+    import anthropic
+
+    err = anthropic.RateLimitError.__new__(anthropic.RateLimitError)
+    Exception.__init__(err, "rate limit")
+    err.status_code = 429
+    err.message = "too fast"
+    ai_err = AnthropicProvider._error("claude-opus-5-5", err)
+    assert ai_err.status == 429 and "лимит" in str(ai_err)
+
+    err401 = anthropic.AuthenticationError.__new__(anthropic.AuthenticationError)
+    Exception.__init__(err401, "invalid")
+    err401.status_code = 401
+    err401.message = "bad key"
+    ai_err401 = AnthropicProvider._error("claude-opus-5-5", err401)
+    assert ai_err401.status == 401
+
+
 # --- OpenAI-совместимый провайдер: настоящий HTTP на локальном сервере ------------------------------
 
 
