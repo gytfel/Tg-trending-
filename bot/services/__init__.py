@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from bot.ai import AIHub
+    from bot.ai import AIHub, ModelHealth
     from bot.config import Settings
     from bot.db import Database
     from bot.services.analyzer import AnalysisResult, Analyzer
@@ -41,14 +41,24 @@ class Services:
     swarm: Swarm | None = None
     hub: AIHub | None = None
     health: Health | None = None  # «медкарта» источников
+    ai_health: ModelHealth | None = None  # «медкарта» моделей ИИ
     busy: set[int] = field(default_factory=set)  # пользователи, у которых идёт разбор
     model_choices: dict[int, list] = field(default_factory=dict)  # админ → последний список /models
+    model_tabs: dict[int, str] = field(default_factory=dict)  # админ → активная вкладка /models (lead|swarm|vision)
     last: OrderedDict[int, LastQuery] = field(default_factory=OrderedDict)
     # отчёт -> запрос: кнопки «Обновить» и «Источники» относятся к своему отчёту, а не к нажавшему
     reports: OrderedDict[tuple[int, int], LastQuery] = field(default_factory=OrderedDict)
 
     def ai_status(self) -> str:
-        lead = self.llm.ref.short if self.llm.enabled else None
+        from bot.ai.routing import POLICY_LABELS
+
+        if self.llm.auto and self.llm.routing is not None and self.llm.routing.enabled:
+            policy = POLICY_LABELS.get(self.llm.routing.policy, self.llm.routing.policy)
+            lead = f"автоподбор ({policy})"
+            if self.llm.last_ref is not None:
+                lead += f", посл. {self.llm.last_ref.short}"
+        else:
+            lead = self.llm.ref.short if self.llm.enabled else None
         if self.swarm is not None and self.swarm.enabled:
             when = "на сложные вопросы" if self.swarm.mode == "auto" else "на каждый вопрос"
             head = f"рой агентов {when}: {self.swarm.describe()}"

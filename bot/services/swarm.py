@@ -20,7 +20,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from bot.ai import AIError, AIHub, ModelRef
+from bot.ai import AIError, AIHub, ModelHealth, ModelRef
+from bot.ai.routing import ModelRouter
 from bot.formatting import esc
 from bot.query_parser import ParsedQuery, extract_skills
 from bot.services.report import snapshot_context
@@ -247,16 +248,37 @@ class Swarm:
         bot_name: str = "Trending",
         enabled: bool = True,
         mode: str = "always",
+        routing: ModelRouter | None = None,
+        health: ModelHealth | None = None,
     ) -> None:
         self.hub = hub
+        self.routing = routing
+        self.health = health if health is not None else (routing.health if routing is not None else ModelHealth())
         self.default = ModelRef.parse(default_model) if default_model else None
+        self.custom_default = False  # True, если админ явно выбрал модель роя в /models
         self.role_models = {k: ModelRef.parse(v) for k, v in (role_models or {}).items() if v and v.strip()}
         self.fallback = ModelRef.parse(fallback_model) if fallback_model.strip() else None
         self.effort = (effort or "").strip() or None
         self.timeout = timeout
         self.bot_name = bot_name
+        self._base_enabled = enabled
         self.mode = MODES.get(mode.strip().lower(), "auto")  # auto — на сложные вопросы, always — всегда
         self._enabled = enabled and self.mode != "single"
+        self.last_models: dict[str, ModelRef] = {}
+
+    def set_default_model(self, model: str, *, custom: bool = False) -> None:
+        cleaned = model.strip()
+        self.default = ModelRef.parse(cleaned) if cleaned else None
+        self.custom_default = custom and self.default is not None
+
+    def set_mode(self, mode: str) -> str:
+        self.mode = MODES.get(mode.strip().lower(), "auto")
+        self._enabled = self._base_enabled and self.mode != "single"
+        return self.mode
+
+    @property
+    def auto(self) -> bool:
+        return self.routing is not None and self.routing.active
 
     # -- настройка ---------------------------------------------------------------------
 
@@ -269,7 +291,9 @@ class Swarm:
 
     @property
     def enabled(self) -> bool:
-        return self._enabled and any(self.model_for(r) for r in ROLES)
+        return self._enabled and (
+            (self.routing is not None and self.routing.enabled) or any(self.model_for(r) for r in ROLES)
+        )
 
     def reason(self, q: ParsedQuery, kind: str, custom_skills: bool = False) -> str | None:
         """Звать ли рой на этот вопрос: причина или None."""
@@ -280,6 +304,8 @@ class Swarm:
         return swarm_reason(q, kind, custom_skills)
 
     def describe(self) -> str:
+        if self.auto and self.routing is not None and self.routing.enabled and not self.custom_default:
+            return f"{len(ROLES)} специалистов (автоподбор)"
         models = sorted({self.model_for(r).short for r in ROLES if self.model_for(r)})  # type: ignore[union-attr]
         return f"{len(ROLES)} специалистов ({', '.join(models)})"
 
@@ -324,24 +350,41 @@ class Swarm:
 
     async def _run_agent(self, role: Role, question: str, payload: dict[str, Any]) -> AgentResult:
         t0 = time.monotonic()
+        task = "swarm_news" if role.key == "news" else "swarm"
         primary = self.model_for(role)
         res = AgentResult(role=role, model=primary)
-        candidates = [primary]
-        if self.fallback and self.fallback != primary and self.hub.available(self.fallback):
-            candidates.append(self.fallback)
+        if self.auto and self.routing is not None and self.routing.enabled:
+            preferred = self.role_models.get(role.key) or (self.default if self.custom_default else None)
+            candidates = await self.routing.candidates(
+                task,
+                primary,
+                preferred=preferred,
+                extra_fallback=self.fallback,
+            )
+            if not candidates and primary is not None:
+                candidates = [primary]
+        else:
+            candidates = [primary]
+            if self.fallback and self.fallback != primary and self.hub.available(self.fallback):
+                candidates.append(self.fallback)
         for ref in candidates:
             if ref is None:
                 continue
             try:
                 data = await self._ask(ref, role, question, payload)
             except TimeoutError:
+                self.health.record_fail(ref, AIError("таймаут"), task=task)
                 res.error = "таймаут"
             except AIError as e:
+                self.health.record_fail(ref, e, task=task)
                 res.error = str(e)
             except Exception as e:  # noqa: BLE001 — агент не должен ронять разбор
+                self.health.record_fail(ref, e, task=task)
                 log.exception("swarm agent %s failed", role.key)
                 res.error = type(e).__name__
             else:
+                self.health.record_ok(ref, task=task)
+                self.last_models[role.key] = ref
                 res.model = ref
                 res.ok = True
                 res.error = ""
@@ -364,7 +407,8 @@ class Swarm:
         on_done: Callable[[AgentResult], Awaitable[None]] | None = None,
     ) -> list[AgentResult]:
         """Запускает агентов параллельно. on_start/on_done — для «мыслей» в чате."""
-        jobs = [(r, p) for r in ROLES if self.model_for(r) and (p := self.payload(r, snaps, g))]
+        auto = self.auto and self.routing is not None and self.routing.enabled
+        jobs = [(r, p) for r in ROLES if (auto or self.model_for(r)) and (p := self.payload(r, snaps, g))]
         if not jobs:
             return []
 
