@@ -26,8 +26,19 @@ TITLES = {
     "gemini": "Gemini",
     "groq": "Groq",
     "openrouter": "OpenRouter",
+    "ollama": "Ollama",
     "custom": "свой сервер",
 }
+
+
+def configured_providers(hub: AIHub) -> list[str]:
+    """Провайдеры с ключами, а также Ollama/custom, если явно задан адрес сервера."""
+    out = with_keys(hub)
+    if hub._get(base_url_env("ollama")) and "ollama" not in out:
+        out.append("ollama")
+    return out
+
+
 EXAMPLE = {
     "anthropic": "claude-sonnet-5-5",
     "openrouter": "openrouter:автор/модель:free",
@@ -75,7 +86,15 @@ def env_duplicates(path: Path = ENV_PATH) -> list[str]:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
-    watched = {"LLM_MODEL", "AI_MODE", *(e for p in TITLES if (e := key_env(p)))}
+    watched = {
+        "LLM_MODEL",
+        "AUTO_MODEL_SELECTION",
+        "AI_ROUTING_POLICY",
+        "VISION_MODEL",
+        "SWARM_AGENT_MODEL",
+        "AI_MODE",
+        *(e for p in TITLES if (e := key_env(p))),
+    }
     seen: dict[str, list[tuple[int, bool]]] = {}
     for no, line in enumerate(lines, 1):
         m = re.match(r"\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*)$", line)

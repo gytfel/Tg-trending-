@@ -1639,3 +1639,54 @@ async def test_group_long_answer_keeps_reply_on_overflow(registry, dispatcher):
         assert len(sent_msgs) >= 2 and all(m.reply_parameters is not None for m in sent_msgs)
     finally:
         await svc.db.close()
+
+
+async def test_models_auto_tabs_policies_and_health(registry, dispatcher):
+    from bot.ai import ModelHealth, ModelRef
+    from bot.ai.routing import ModelRouter
+    from bot.services.swarm import Swarm
+    from tests.test_ai_models import model_http
+
+    hub = PickyHub()
+    session, feed, svc = await make_env(registry, dispatcher, hub=hub, admin_ids=str(UID))
+    health = ModelHealth()
+    routing = ModelRouter(svc.http, hub, health=health, active=False, policy="balanced")
+    svc.hub = hub
+    svc.ai_health = health
+    svc.llm.routing = routing
+    svc.llm.health = health
+    svc.swarm = Swarm(hub, default_model="claude-haiku-5-5", bot_name="Trending", mode="auto", routing=routing)
+    svc.http.routes[:0] = model_http().routes
+    try:
+        await feed(msg("/models"))
+        await feed(cb(session.button_data("⚡ Автовыбор")))
+        assert svc.llm.auto and await svc.db.get_kv("llm_mode") == "auto"
+        assert "автовыбор (баланс)" in session.last().text
+
+        await feed(cb(session.button_data("💸 Эконом")))
+        assert routing.policy == "economy" and await svc.db.get_kv("ai_policy") == "economy"
+        assert "✅ 💸 Эконом" in session.buttons()
+
+        await feed(cb(session.button_data("🐝 Рой")))
+        assert "Рой агентов" in session.last().text
+        await feed(cb(session.button_data("always")))
+        assert svc.swarm.mode == "always" and await svc.db.get_kv("ai_mode") == "always"
+        await feed(cb(session.button_data("Gemini · gemini-9.0-flash")))
+        assert svc.swarm.default == ModelRef("gemini", "gemini-9.0-flash")
+        assert await svc.db.get_kv("swarm_model") == "gemini:gemini-9.0-flash"
+
+        await feed(cb(session.button_data("📷 Графики")))
+        assert "Графики (Vision)" in session.last().text
+        assert "Groq · llama-9.3-70b-versatile" not in session.buttons()
+        assert "Gemini · gemini-9.0-flash" in session.buttons()
+
+        health.record_fail(ModelRef("groq", "llama-9.3-70b-versatile"), AIError("HTTP 429", status=429))
+        await feed(cb(session.button_data("🔄 Обновить")))
+        assert "⏸ <b>На паузе:</b>" in session.last().text
+        await feed(msg("/stats"))
+        assert "⏸ ИИ на паузе: 1 (/models)" in session.last().text
+        await feed(msg("/models"))
+        await feed(cb(session.button_data("🩺 Сбросить паузы")))
+        assert health.paused() == {}
+    finally:
+        await svc.db.close()

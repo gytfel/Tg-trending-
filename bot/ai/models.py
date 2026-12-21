@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from bot.ai.diagnose import TITLES, key_env, with_keys
+from bot.ai.diagnose import TITLES, configured_providers, key_env
 from bot.ai.providers import OPENAI_COMPAT, AIHub, base_url_env
 from bot.sources.http import Http
 
@@ -44,9 +44,37 @@ _PREFER = (
     ("haiku", 1),
 )
 # что ниже: заточены под код, урезанные, экспериментальные, служебные маршрутизаторы
-_WORSE = (("code", 3), ("coder", 3), ("preview", 1), ("exp", 1), ("lite", 1), ("mini", 1), ("nano", 2),
-          ("7b", 1), ("8b", 1), ("openrouter/", 2))  # fmt: skip
+_WORSE = (
+    ("code", 3),
+    ("coder", 3),
+    ("codex", 3),
+    ("deep-research", 3),
+    ("preview", 1),
+    ("exp", 1),
+    ("lite", 1),
+    ("mini", 1),
+    ("nano", 2),
+    ("7b", 1),
+    ("8b", 1),
+    ("openrouter/", 2),
+)
 _NUM = re.compile(r"\d+(?:\.\d+)?")
+_NATIVE_VISION: dict[str, re.Pattern[str]] = {
+    "anthropic": re.compile(r"^claude-(?:opus|sonnet|haiku|[3-9])"),
+    "openai": re.compile(r"^gpt-(?:4o|4\.1|4\.5|[5-9])"),
+    "gemini": re.compile(r"^gemini-"),
+    "mistral": re.compile(r"pixtral|mistral-medium"),
+    "xai": re.compile(r"vision|grok-[34]"),
+    "groq": re.compile(r"llama-4|vision"),
+    "ollama": re.compile(r"llava|vision|-vl|gemma-?3|qwen2\.5-vl|qwen3-vl|minicpm-v"),
+    "openrouter": re.compile(r"vision|-vl|gpt-4o|gpt-4\.1|gpt-5|claude|gemini|gemma-?[34]|pixtral|llama-4"),
+}
+
+
+def is_vision_model(provider: str, model: str) -> bool:
+    """Поддерживает ли модель картинки по названию/провайдеру (для фильтров и проверки fallback)."""
+    pat = _NATIVE_VISION.get(provider)
+    return bool(pat and pat.search(model.lower()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,14 +92,22 @@ class Choice:
         return f"{TITLES.get(self.provider, self.provider)} · {self.model}"
 
 
+_PARAMS = re.compile(r"(?i)(?:^|[-/])\d+(?:\.\d+)?[bm](?=$|[-:])")
+
+
+def version_order(model: str) -> tuple:
+    cleaned = _PARAMS.sub("", model.lower())
+    nums = [float(x) for x in _NUM.findall(cleaned)[:2]] + [0.0, 0.0]
+    return (-nums[0], -nums[1]), model
+
+
 def _rank(model: str) -> tuple:
     low = model.lower()
     score = sum(w for word, w in _PREFER if word in low) - sum(w for word, w in _WORSE if word in low)
-    version = tuple(-float(x) for x in _NUM.findall(low)[:2])  # новее — выше
-    return (-score, version, low)
+    return (-score, *version_order(low))
 
 
-async def list_models(http: Http, hub: AIHub, provider: str) -> list[str]:
+async def list_models(http: Http, hub: AIHub, provider: str, *, vision: bool = False) -> list[str]:
     """Названия моделей, которые провайдер отдаёт по ключу; бросает HttpError, если не ответил."""
     if provider == "anthropic":
         d = await http.get_json(
@@ -100,7 +136,12 @@ async def list_models(http: Http, hub: AIHub, provider: str) -> list[str]:
     rows = _rows(d)
     if provider == "openrouter":  # только бесплатные и только те, что отвечают текстом
         rows = [r for r in rows if (str(r.get("id", "")).endswith(":free") or _free(r)) and _text_out(r)]
-    return [str(r["id"]).removeprefix("models/") for r in rows if r.get("id") and r.get("active", True) is not False]
+        if vision:
+            rows = [r for r in rows if _image_in(r)]
+    ids = [str(r["id"]).removeprefix("models/") for r in rows if r.get("id") and r.get("active", True) is not False]
+    if vision and provider != "openrouter":
+        ids = [m for m in ids if is_vision_model(provider, m)]
+    return ids
 
 
 def _rows(d: Any) -> list[dict]:
@@ -118,25 +159,42 @@ def _text_out(row: dict) -> bool:
     return modality.split("->")[-1].strip() == "text"
 
 
+def _image_in(row: dict) -> bool:
+    """Принимает ли модель изображения на вход — по архитектуре OpenRouter."""
+    arch = row.get("architecture") or {}
+    modalities = arch.get("input_modalities")
+    if isinstance(modalities, list):
+        return "image" in modalities
+    return "image" in str(arch.get("modality", "")).split("->", 1)[0].split("+")
+
+
 def _free(row: dict) -> bool:
     p = row.get("pricing") or {}
     return str(p.get("prompt")) in ("0", "0.0") and str(p.get("completion")) in ("0", "0.0")
 
 
+def text_models(models: list[str]) -> set[str]:
+    return {m for m in models if not _SKIP.search(m)}
+
+
 def suggest(provider: str, models: list[str], limit: int = PER_PROVIDER) -> list[Choice]:
-    usable = sorted({m for m in models if not _SKIP.search(m)}, key=_rank)
+    usable = sorted(text_models(models), key=_rank)
     return [Choice(provider, m) for m in usable[:limit]]
 
 
-async def choices(http: Http, hub: AIHub) -> tuple[list[Choice], dict[str, str]]:
-    """Модели по всем ключам из .env и ошибки по провайдерам, которые не ответили."""
+async def choices(http: Http, hub: AIHub, *, vision: bool = False) -> tuple[list[Choice], dict[str, str]]:
+    """Модели по всем настроенным провайдерам и ошибки по тем, кто не ответил."""
     out: list[Choice] = []
     errors: dict[str, str] = {}
-    for provider in with_keys(hub):
-        if provider not in ("anthropic", *OPENAI_COMPAT) or (provider != "anthropic" and not key_env(provider)):
+    for provider in configured_providers(hub):
+        if provider not in ("anthropic", *OPENAI_COMPAT):
+            continue
+        if provider != "anthropic" and provider != "ollama" and not key_env(provider):
+            continue
+        if vision and provider not in _NATIVE_VISION:
             continue
         try:
-            out += suggest(provider, await list_models(http, hub, provider))
+            out += suggest(provider, await list_models(http, hub, provider, vision=vision))
         except Exception as e:  # noqa: BLE001 — один провайдер не мешает остальным
             errors[provider] = _short(e, hub)
     return out, errors

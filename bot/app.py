@@ -14,7 +14,8 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, BotCommandScopeChat
 from dotenv import load_dotenv
 
-from bot.ai import AIHub, diagnose
+from bot.ai import AIHub, ModelHealth, diagnose
+from bot.ai.routing import MODE_KEY, POLICY_KEY, SWARM_KEY, SWARM_MODE_KEY, VISION_KEY, ModelRouter
 from bot.config import Settings
 from bot.db import Database
 from bot.handlers import build_router
@@ -65,19 +66,36 @@ async def build_services(settings: Settings) -> Services:
     announcements.set_overrides(await db.tg_channel_overrides())  # каналы, добавленные через /channels
     http = Http(timeout=settings.source_timeout, limit=settings.http_concurrency)
     hub = build_hub(settings)
-    # модель, выбранная админом в /models, важнее LLM_MODEL из .env
+    ai_health = ModelHealth()
+    # настройки ИИ из /models (SQLite) важнее значений по умолчанию в .env
     model = await db.get_kv("llm_model") or settings.llm_model
-    llm = LLM(hub, model, settings.llm_effort, settings.bot_name, settings.vision_model)
+    vision_model = await db.get_kv(VISION_KEY) or settings.vision_model
+    swarm_model_saved = await db.get_kv(SWARM_KEY)
+    swarm_model = swarm_model_saved or settings.swarm_agent_model
+    ai_mode = await db.get_kv(SWARM_MODE_KEY) or settings.ai_mode
+    llm_mode = await db.get_kv(MODE_KEY)
+    policy = await db.get_kv(POLICY_KEY) or settings.ai_routing_policy
+    routing = ModelRouter(
+        http,
+        hub,
+        health=ai_health,
+        active=settings.auto_model_selection if llm_mode is None else llm_mode == "auto",
+        policy=policy,
+    )
+    llm = LLM(hub, model, settings.llm_effort, settings.bot_name, vision_model, routing=routing, health=ai_health)
     swarm = Swarm(
         hub,
-        default_model=settings.swarm_agent_model,
+        default_model=swarm_model,
         role_models=settings.swarm_role_models,
         fallback_model=settings.swarm_fallback_model,
         effort=settings.swarm_agent_effort,
         timeout=settings.swarm_agent_timeout,
         bot_name=settings.bot_name,
-        mode=settings.ai_mode,  # auto — рой на сложные вопросы, always — всегда, single — без роя
+        mode=ai_mode,  # auto — рой на сложные вопросы, always — всегда, single — без роя
+        routing=routing,
+        health=ai_health,
     )
+    swarm.custom_default = bool(swarm_model_saved)
     health = Health(
         fail_limit=settings.source_fail_limit,
         pause=settings.source_pause_minutes * 60,
@@ -106,6 +124,7 @@ async def build_services(settings: Settings) -> Services:
         swarm=swarm,
         hub=hub,
         health=health,
+        ai_health=ai_health,
     )
 
 

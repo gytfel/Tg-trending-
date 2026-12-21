@@ -167,13 +167,16 @@ async def admin_stats(message: Message, svc: Services) -> None:
     if message.from_user.id not in svc.settings.admins:
         return
     paused = len(svc.health.paused()) if svc.health else 0
+    ai_paused = svc.ai_health.paused() if svc.ai_health else {}
     st = svc.registry.stats()
     await message.answer(
         f"👥 Пользователей: {await svc.db.count_users()}\n"
         f"🔌 Источников активно: {st['active']} из {st['total']}"
         + (f" · ⏸ на паузе {paused} (/health)" if paused else "")
         + "\n"
-        f"🤖 ИИ: {esc(svc.ai_status())}" + ai_problems(svc)
+        f"🤖 ИИ: {esc(svc.ai_status())}"
+        + (f"\n⏸ ИИ на паузе: {len(ai_paused)} (/models)" if ai_paused else "")
+        + ai_problems(svc)
     )
 
 

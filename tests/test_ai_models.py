@@ -90,3 +90,20 @@ def test_google_invalid_key_is_400_but_explained():
     from bot.sources.http import HttpError
 
     assert models._short(HttpError(400, "x", GOOGLE_BAD_KEY)).startswith("ключ не подошёл")
+
+
+async def test_vision_choices_and_ollama_support():
+    hub = AIHub({"OPENROUTER_API_KEY": "o", "GROQ_API_KEY": "q", "OLLAMA_BASE_URL": "http://localhost:11434/v1"})
+    http = model_http().add("localhost:11434/v1/models", {"data": [{"id": "qwen2.5:14b"}, {"id": "llava:13b"}]})
+    all_choices, errors = await models.choices(http, hub)
+    assert errors == {}
+    specs = [c.spec for c in all_choices]
+    assert "ollama:qwen2.5:14b" in specs and "ollama:llava:13b" in specs
+
+    vis_choices, errors = await models.choices(http, hub, vision=True)
+    assert errors == {}
+    vis_specs = [c.spec for c in vis_choices]
+    assert "openrouter:google/gemma-4-31b-it:free" in vis_specs
+    assert "openrouter:deepseek/deepseek-chat:free" not in vis_specs
+    assert "ollama:llava:13b" in vis_specs and "ollama:qwen2.5:14b" not in vis_specs
+    assert "groq:llama-9.3-70b-versatile" not in vis_specs

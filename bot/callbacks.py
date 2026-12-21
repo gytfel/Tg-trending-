@@ -31,7 +31,9 @@ class ReportCb(CallbackData, prefix="rp"):
 
 
 class ModelCb(CallbackData, prefix="mdl"):
-    action: str  # use | env | list
+    action: str  # use | env | auto | policy | tab | swarm_mode | clear_health | list
+    role: str = "lead"  # lead | swarm | vision
+    val: str = ""
     i: int = 0  # номер модели в последнем списке /models
 
 

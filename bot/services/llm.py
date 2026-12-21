@@ -1,7 +1,7 @@
 """Главный аналитик: итоговый вывод по данным (и по выводам роя агентов, если он включён).
 
-Модель задаётся в LLM_MODEL («claude-opus-5-5» или «провайдер:модель»).
-Без ключа к этой модели сервис выключен, и бот пишет вывод по простым правилам.
+В авторежиме модель подбирается под задачу и политику стоимости.
+LLM_MODEL задаёт ручную модель или запасную в авторежиме.
 """
 
 from __future__ import annotations
@@ -12,7 +12,8 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from bot.ai import AIError, AIHub, Image, ModelRef
+from bot.ai import AIError, AIHub, Image, ModelHealth, ModelRef, Refused
+from bot.ai.routing import ModelRouter, text_task
 from bot.db import Skill
 from bot.formatting import esc
 
@@ -68,14 +69,28 @@ def _json(data: Any) -> str:
 
 
 class LLM:
-    def __init__(self, hub: AIHub, model: str, effort: str | None, bot_name: str, vision_model: str = "") -> None:
+    def __init__(
+        self,
+        hub: AIHub,
+        model: str,
+        effort: str | None,
+        bot_name: str,
+        vision_model: str = "",
+        *,
+        routing: ModelRouter | None = None,
+        health: ModelHealth | None = None,
+    ) -> None:
         self.hub = hub
+        self.routing = routing
+        self.health = health if health is not None else (routing.health if routing is not None else ModelHealth())
         self.ref = ModelRef.parse(model)
         # скриншоты читает отдельная модель, если задана (VISION_MODEL), иначе — главный аналитик
         self._own_vision = bool(vision_model.strip())
         self.vision_ref = ModelRef.parse(vision_model) if self._own_vision else self.ref
         self.effort = (effort or "").strip() or None
         self.bot_name = bot_name
+        self.last_ref: ModelRef | None = None
+        self.last_task: str | None = None
 
     def set_model(self, model: str) -> None:
         """Сменить главного аналитика на ходу (/models); скриншоты — за ним, если VISION_MODEL не задан."""
@@ -83,16 +98,38 @@ class LLM:
         if not self._own_vision:
             self.vision_ref = self.ref
 
+    def set_vision_model(self, model: str) -> None:
+        """Сменить модель для скриншотов на ходу (/models); пустая строка — как главный аналитик."""
+        cleaned = model.strip()
+        self._own_vision = bool(cleaned)
+        self.vision_ref = ModelRef.parse(cleaned) if self._own_vision else self.ref
+
     @property
     def model(self) -> str:
         return self.ref.model
 
     @property
+    def auto(self) -> bool:
+        return self.routing is not None and self.routing.active
+
+    @property
+    def mode_signature(self) -> str:
+        if self.auto and self.routing is not None:
+            return f"auto:{self.routing.policy}:{self.ref.spec}"
+        return f"manual:{self.ref.spec}"
+
+    @property
     def enabled(self) -> bool:
-        return self.hub.available(self.ref)
+        return self.hub.available(self.ref) or (self.routing is not None and self.routing.enabled)
 
     @property
     def vision_enabled(self) -> bool:
+        if self.auto and self.routing is not None:
+            if self.routing.vision_enabled:
+                return True
+            if self._own_vision and self.hub.available(self.vision_ref):
+                return True
+            return self.vision_ref.provider in ("ollama", "custom") and self.hub.available(self.vision_ref)
         return self.hub.available(self.vision_ref)
 
     async def chart(self, image: Image, question: str, facts: str = "", on_text: OnText | None = None) -> str | None:
@@ -105,17 +142,72 @@ class LLM:
         if facts:
             parts.append(f"Свежие данные бота по монете (цифры бирж сейчас):\n{facts}")
         prompt = "\n\n".join(parts)
-        text = ""
-        async for piece in self.hub.stream(
-            self.vision_ref, system, prompt, max_tokens=4000, effort=self.effort, images=[image]
-        ):
-            text += piece
-            if on_text is not None:
-                try:
-                    await on_text(text)
-                except Exception:  # noqa: BLE001 — показ в Telegram не должен обрывать ответ модели
-                    log.debug("on_text failed", exc_info=True)
-        return text.strip() or None
+        refs = [self.vision_ref]
+        if self.auto and self.routing is not None:
+            refs = await self.routing.candidates(
+                "vision", self.vision_ref, preferred=self.vision_ref if self._own_vision else None
+            )
+            log.info("автовыбор ИИ (vision): %s", ", ".join(r.spec for r in refs))
+        return await self._generate("vision", refs, system, prompt, 4000, on_text, image=image)
+
+    async def _generate(
+        self,
+        task: str,
+        refs: list[ModelRef],
+        system: str,
+        prompt: str,
+        max_tokens: int,
+        on_text: OnText | None,
+        *,
+        image: Image | None = None,
+    ) -> str | None:
+        last_error: AIError | None = None
+        for ref in refs:
+            text = ""
+            try:
+                if image is None and on_text is None:
+                    text = await self.hub.complete(ref, system, prompt, max_tokens=max_tokens, effort=self.effort)
+                else:
+                    kwargs = {"images": [image]} if image is not None else {}
+                    async for piece in self.hub.stream(
+                        ref, system, prompt, max_tokens=max_tokens, effort=self.effort, **kwargs
+                    ):
+                        text += piece
+                        if on_text is not None:
+                            try:
+                                await on_text(text)
+                            except Exception:  # noqa: BLE001 — показ в Telegram не должен обрывать генерацию
+                                log.debug("on_text failed", exc_info=True)
+                    if not text.strip():
+                        raise AIError("пустой ответ")
+                out = text.strip()
+                if out:
+                    self.health.record_ok(ref, task=task)
+                    self.last_ref = ref
+                    self.last_task = task
+                    log.info("ответ ИИ (%s): %s", task, ref.spec)
+                    return out
+            except Refused as err:
+                last_error = err
+                log.warning("модель %s отказала (%s): %s", ref.spec, task, err)
+                if text and on_text is not None:
+                    raise
+            except TimeoutError:
+                err = AIError("таймаут")
+                self.health.record_fail(ref, err, task=task)
+                last_error = err
+                log.warning("модель %s не ответила (%s): таймаут", ref.spec, task)
+                if text and on_text is not None:
+                    raise err from None
+            except AIError as err:
+                self.health.record_fail(ref, err, task=task)
+                last_error = err
+                log.warning("модель %s не ответила (%s): %s", ref.spec, task, err)
+                if text and on_text is not None:  # часть ответа уже показана пользователю
+                    raise
+        if last_error is not None:
+            raise last_error
+        return None
 
     @staticmethod
     def build_prompt(
@@ -146,17 +238,14 @@ class LLM:
             return None
         system = SYSTEM_PROMPT.format(bot_name=self.bot_name) + (SWARM_ADDON if agents else "")
         prompt = self.build_prompt(question, context, skills, agents)
+        task = text_task(question, context, synthesis=bool(agents), skills=bool(skills))
+        refs = [self.ref]
+        if self.auto and self.routing is not None:
+            refs = await self.routing.candidates(task, self.ref)
+            log.info("автовыбор ИИ (%s/%s): %s", task, self.routing.policy, ", ".join(r.spec for r in refs))
         try:
-            if on_text is None:
-                return await self.hub.complete(self.ref, system, prompt, max_tokens=16000, effort=self.effort)
-            text = ""
-            async for piece in self.hub.stream(self.ref, system, prompt, max_tokens=16000, effort=self.effort):
-                text += piece
-                try:
-                    await on_text(text)
-                except Exception:  # noqa: BLE001 — показ в Telegram не должен обрывать ответ модели
-                    log.debug("on_text failed", exc_info=True)
-            return text.strip() or None
+            return await self._generate(task, refs, system, prompt, 16000, on_text)
         except AIError as e:
-            log.warning("главный аналитик (%s) не ответил: %s", self.ref, e)
+            if not self.auto:
+                log.warning("главный аналитик (%s) не ответил: %s", self.ref, e)
             return None
