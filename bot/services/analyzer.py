@@ -477,7 +477,8 @@ class Analyzer:
             [(s.asset.symbol, s.asset.contract) for s in snaps if s.asset],
             [(s.name, s.content) for s in skills],
             use_swarm,
-            str(getattr(self.llm, "ref", "")),  # другая модель — другой ответ
+            getattr(self.llm, "mode_signature", str(getattr(self.llm, "ref", ""))),
+            getattr(self.swarm, "mode", ""),
         ]
         return hashlib.sha256(json.dumps(raw, ensure_ascii=False, default=str).encode()).hexdigest()
 
