@@ -143,7 +143,8 @@ def _bases(data: Any) -> dict[str, float | None] | None:
 
 def _created(w: Watch) -> datetime:
     try:
-        return datetime.fromisoformat(w.created_at).replace(tzinfo=UTC)
+        dt = datetime.fromisoformat(w.created_at)
+        return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
     except ValueError:
         return datetime.now(UTC)
 

@@ -16,6 +16,7 @@ import secrets
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
+from aiogram.types import Message
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +33,12 @@ def reset_support() -> None:  # для тестов
 
 class DraftUnavailable(Exception):
     """Черновики не поддерживаются — нужно показывать ответ обычными сообщениями."""
+
+
+def draft_for(bot: Bot, message: Message) -> Draft:
+    """Создаёт черновик для сообщения с учётом темы (message_thread_id), если включены топики."""
+    thread_id = message.message_thread_id if message.is_topic_message else None
+    return Draft(bot, message.chat.id, thread_id)
 
 
 class Draft:

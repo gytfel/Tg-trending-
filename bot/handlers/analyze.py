@@ -21,7 +21,7 @@ from bot.callbacks import Ask, Nav, ReportCb
 from bot.formatting import esc, split_message
 from bot.handlers import streaming
 from bot.handlers.common import now_in, safe_edit, show
-from bot.handlers.draft import Draft, DraftUnavailable, drafts_available
+from bot.handlers.draft import Draft, DraftUnavailable, draft_for, drafts_available
 from bot.handlers.live import BELOW, LiveAnswer, send_card
 from bot.handlers.screener import send_screen
 from bot.handlers.thinking import ThinkingMessage
@@ -149,15 +149,18 @@ async def group_text(message: Message, bot: Bot, svc: Services) -> None:
     await run_analysis(message, message.from_user.id, query, svc, reply=True)
 
 
-async def _send(msg: Message, text: str, kb: InlineKeyboardMarkup | None, edit: bool) -> Message:
+async def _send(
+    msg: Message, text: str, kb: InlineKeyboardMarkup | None, edit: bool, *, reply: bool = False
+) -> Message:
+    send = msg.reply if reply else msg.answer
     try:
         if edit:
             return await safe_edit(msg, text, kb)
-        return await msg.answer(text, reply_markup=kb)
+        return await send(text, reply_markup=kb)
     except TelegramBadRequest as e:
         # страховка от битой разметки: отправляем без HTML
         log.warning("send failed (%s), falling back to plain text", e)
-        return await msg.answer(_TAG.sub("", text), reply_markup=kb, parse_mode=None)
+        return await send(_TAG.sub("", text), reply_markup=kb, parse_mode=None)
 
 
 def glossary_terms(text: str, parsed) -> list[glossary.Term]:
@@ -240,7 +243,7 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
         draft = None
         if not in_group and svc.settings.stream_answers and svc.settings.stream_drafts and drafts_available():
             # в личке — черновик Telegram: клиент плавно анимирует каждое обновление, как в ИИ-чатах
-            draft = Draft(chat_msg.bot, chat_msg.chat.id)
+            draft = draft_for(chat_msg.bot, chat_msg)
         # в группах у Telegram лимит ~20 сообщений в минуту — обновляем «Думаю…» реже
         interval = 1.0 if draft else (3.0 if in_group else 1.5)
         thinking = await ThinkingMessage.start(chat_msg, reply=reply, interval=interval, draft=draft)
@@ -271,7 +274,7 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
     except Exception:  # noqa: BLE001
         log.exception("analysis failed for %r", text)
         if thinking is not None:
-            await _say(chat_msg, thinking.message, texts.ERROR, keyboards.back())
+            await _say(chat_msg, thinking.message, texts.ERROR, keyboards.back(), reply=reply)
         return
     finally:
         svc.busy.discard(user_id)
@@ -282,7 +285,7 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
             msg = texts.NOT_FOUND
         else:
             msg = texts.not_listed(", ".join(v for _, v in parsed.targets))
-        await _say(chat_msg, progress, msg, keyboards.back())
+        await _say(chat_msg, progress, msg, keyboards.back(), reply=reply)
         return
 
     await svc.quota.spend(user_id)
@@ -314,7 +317,7 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
             sent = await _send_card(chat_msg, progress, result, kb, svc, reply, pace)
         if sent is None:  # текстовый отчёт: по настройке или если картинка не получилась
             sent = await _send_text(
-                chat_msg, progress, result.text, keyboards.report(watch_symbol, sources=admin), pace
+                chat_msg, progress, result.text, keyboards.report(watch_symbol, sources=admin), pace, reply=reply
             )
     svc.remember_report(sent.chat.id, sent.message_id, text, result)
 
@@ -333,11 +336,14 @@ class Pace:
 NO_STREAM = Pace()
 
 
-async def _say(chat_msg: Message, progress: Message | None, text: str, kb: InlineKeyboardMarkup | None) -> Message:
+async def _say(
+    chat_msg: Message, progress: Message | None, text: str, kb: InlineKeyboardMarkup | None, *, reply: bool = False
+) -> Message:
     """Короткий ответ вместо «Думаю…»; если «Думаю…» было черновиком — новым сообщением."""
     if progress is not None:
         return await safe_edit(progress, text, kb)
-    return await chat_msg.answer(text, reply_markup=kb)
+    send = chat_msg.reply if reply else chat_msg.answer
+    return await send(text, reply_markup=kb)
 
 
 async def _type_draft(draft: Draft, text: str, interval: float) -> None:
@@ -354,11 +360,11 @@ async def _type_draft(draft: Draft, text: str, interval: float) -> None:
         await asyncio.sleep(interval)
 
 
-async def _send_parts(chat_msg: Message, text: str, kb: InlineKeyboardMarkup | None) -> Message:
+async def _send_parts(chat_msg: Message, text: str, kb: InlineKeyboardMarkup | None, *, reply: bool = False) -> Message:
     parts = split_message(text) or [""]
     sent = chat_msg
     for i, part in enumerate(parts):
-        sent = await _send(chat_msg, part, kb if i == len(parts) - 1 else None, edit=False)
+        sent = await _send(chat_msg, part, kb if i == len(parts) - 1 else None, edit=False, reply=reply)
     return sent
 
 
@@ -381,7 +387,13 @@ async def _stream_edit(msg: Message, text: str, kb: InlineKeyboardMarkup | None,
 
 
 async def _send_text(
-    chat_msg: Message, progress: Message | None, text: str, kb: InlineKeyboardMarkup, pace: Pace = NO_STREAM
+    chat_msg: Message,
+    progress: Message | None,
+    text: str,
+    kb: InlineKeyboardMarkup,
+    pace: Pace = NO_STREAM,
+    *,
+    reply: bool = False,
 ) -> Message:
     """Текстовый ответ: печатается вместо «Думаю…»; длинный — частями, кнопки на последней."""
     parts = split_message(text)
@@ -389,9 +401,9 @@ async def _send_text(
         # черновик: текст плавно пишется в «пузыре», потом приходит обычное сообщение с кнопками
         if pace.stream and pace.draft is not None and parts:
             await _type_draft(pace.draft, parts[0], pace.draft_interval)
-        sent = await _send_parts(chat_msg, text, kb)
+        sent = await _send_parts(chat_msg, text, kb, reply=reply)
         if progress is not None:
-            with contextlib.suppress(TelegramBadRequest):
+            with contextlib.suppress(TelegramBadRequest, TelegramRetryAfter):
                 await progress.delete()
         return sent
     if len(parts) == 1:
@@ -399,7 +411,7 @@ async def _send_text(
     sent = progress
     for i, part in enumerate(parts):
         last = i == len(parts) - 1
-        sent = await _send(progress if i == 0 else chat_msg, part, kb if last else None, edit=i == 0)
+        sent = await _send(progress if i == 0 else chat_msg, part, kb if last else None, edit=i == 0, reply=reply)
     return sent
 
 
@@ -415,7 +427,7 @@ async def _send_card(
     """Картинка с цифрами + живой текст подписью, который «печатается». None — картинка не получилась."""
     caption = result.caption
     if pace.stream and pace.draft is not None:
-        return await _send_card_draft(chat_msg, progress, result, kb, svc, pace)
+        return await _send_card_draft(chat_msg, progress, result, kb, svc, pace, reply=reply)
     fits = bool(caption) and visible_len(caption) <= CAPTION_LIMIT
     fr = streaming.frames(caption, pace.group) if pace.stream and fits else []
     try:
@@ -430,11 +442,11 @@ async def _send_card(
         log.exception("card report failed, falling back to text")
         return None
     if progress is not None:
-        with contextlib.suppress(TelegramBadRequest):
+        with contextlib.suppress(TelegramBadRequest, TelegramRetryAfter):
             await progress.delete()  # «Думаю…» больше не нужно — ответ пришёл картинкой
     if not fits:  # длинный текст — отдельными сообщениями под картинкой, сколько бы их ни понадобилось
-        first = await chat_msg.answer("✍️")
-        return await _send_text(chat_msg, first, caption or result.text, kb, pace)
+        first = await (chat_msg.reply if reply else chat_msg.answer)("✍️")
+        return await _send_text(chat_msg, first, caption or result.text, kb, pace, reply=reply)
     if fr:
 
         async def edit(t: str, k: InlineKeyboardMarkup | None) -> None:
@@ -450,7 +462,14 @@ async def _send_card(
 
 
 async def _send_card_draft(
-    chat_msg: Message, progress: Message | None, result, kb: InlineKeyboardMarkup, svc: Services, pace: Pace
+    chat_msg: Message,
+    progress: Message | None,
+    result,
+    kb: InlineKeyboardMarkup,
+    svc: Services,
+    pace: Pace,
+    *,
+    reply: bool = False,
 ) -> Message:
     """Личка с черновиками: текст плавно пишется черновиком, а когда дописан — одно сообщение:
     картинка сверху, под ней этот же текст и кнопки (черновик при этом исчезает)."""
@@ -461,15 +480,15 @@ async def _send_card_draft(
 
     png = asyncio.create_task(draw())  # рисуем, пока пишется текст
     if progress is not None:
-        with contextlib.suppress(TelegramBadRequest):
+        with contextlib.suppress(TelegramBadRequest, TelegramRetryAfter):
             await progress.delete()
     await _type_draft(pace.draft, split_message(text)[0] if text else "", pace.draft_interval)
     sent = None
     try:
-        sent = await send_card(chat_msg, await png, text, kb)
+        sent = await send_card(chat_msg, await png, text, kb, reply=reply)
     except Exception:  # noqa: BLE001 — картинка не должна ломать ответ
         log.exception("card report failed, sending text only")
-    return sent if sent is not None else await _send_parts(chat_msg, text, kb)
+    return sent if sent is not None else await _send_parts(chat_msg, text, kb, reply=reply)
 
 
 async def _brand(chat_msg: Message, svc: Services) -> Brand:
