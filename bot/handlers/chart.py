@@ -20,7 +20,7 @@ from bot.ai import AIError, Image
 from bot.formatting import split_message
 from bot.handlers.analyze import _brand, run_analysis
 from bot.handlers.common import safe_edit
-from bot.handlers.draft import Draft, drafts_available
+from bot.handlers.draft import draft_for, drafts_available
 from bot.handlers.live import LiveAnswer
 from bot.handlers.thinking import ThinkingMessage
 from bot.query_parser import parse_query
@@ -95,7 +95,7 @@ async def chart_screenshot(message: Message, bot: Bot, svc: Services) -> None:
 
 async def _answer(message: Message, bot: Bot, svc: Services, file, media: str, caption: str) -> None:
     stream = svc.settings.stream_answers
-    draft = Draft(bot, message.chat.id) if stream and svc.settings.stream_drafts and drafts_available() else None
+    draft = draft_for(bot, message) if stream and svc.settings.stream_drafts and drafts_available() else None
     thinking = await ThinkingMessage.start(message, interval=1.0 if draft else 1.5, draft=draft)
     live = None
     if stream:

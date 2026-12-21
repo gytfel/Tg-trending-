@@ -96,7 +96,7 @@ async def screen_button(cb: CallbackQuery, callback_data: ScreenCb, svc: Service
 @router.callback_query(WatchCb.filter(F.action == "dex"))
 async def dex_watch_toggle(cb: CallbackQuery, callback_data: WatchCb, svc: Services) -> None:
     """«🔔 Присылать новые 🟢» под экраном новых токенов: включить или выключить подписку."""
-    chain = callback_data.symbol if callback_data.symbol in dexscan.NETS else None
+    chain = callback_data.symbol if callback_data.symbol in dexscan.GECKOTERMINAL_NETWORKS else None
     symbol = chain or dexscan.ALL_CHAINS
     user_id = cb.from_user.id
     watch = await svc.db.find_watch(user_id, symbol, dexscan.WATCH_KIND)

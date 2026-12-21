@@ -156,6 +156,7 @@ def msg(
     caption: str | None = None,
     reply_to: Message | None = None,
     user: User = USER,
+    thread_id: int | None = None,
 ) -> Update:
     entities = None
     if text and text.startswith("/"):
@@ -171,6 +172,8 @@ def msg(
             caption=caption,
             entities=entities,
             reply_to_message=reply_to,
+            message_thread_id=thread_id,
+            is_topic_message=True if thread_id is not None else None,
         ),
     )
 
@@ -1605,3 +1608,34 @@ async def test_synth_skill_on_its_own(env):
     with_candles(svc)
     await feed(msg("свод BTC"))
     assert "🧠 <b>Свод · BTC</b>" in session.last().text and "Итог:" in session.last().text
+
+
+async def test_draft_preserves_topic_thread_id(registry, dispatcher):
+    session, feed, svc = await draft_env(registry, dispatcher)
+    try:
+        await feed(msg("разбери BTC", thread_id=77))
+        drafts = session.drafts()
+        assert drafts and all(d.message_thread_id == 77 for d in drafts)
+    finally:
+        await svc.db.close()
+
+
+async def test_new_tokens_on_ton_and_base_uppercase(dex_env):
+    session, feed, svc = dex_env
+    await feed(msg("новые токены на TON"))
+    assert "<b>Новые токены на DEX</b> · TON" in session.last().text
+    await feed(msg("новые токены на BASE"))
+    assert "<b>Новые токены на DEX</b> · Base" in session.last().text
+    assert (await svc.quota.status(UID)).used == 0
+
+
+async def test_group_long_answer_keeps_reply_on_overflow(registry, dispatcher):
+    session, feed, svc = await make_env(
+        registry, dispatcher, hub=LongHub(), report_style="card", stream_answers=True, stream_interval=0.01
+    )
+    try:
+        await feed(msg("@trending_test_bot разбери BTC подробно", GROUP))
+        sent_msgs = [r for r in session.requests if isinstance(r, SendMessage)]
+        assert len(sent_msgs) >= 2 and all(m.reply_parameters is not None for m in sent_msgs)
+    finally:
+        await svc.db.close()

@@ -97,8 +97,9 @@ class LiveAnswer:
                 send = self.chat.reply_photo if self.reply else self.chat.answer_photo
                 self.message = await send(photo, caption=(caption_head + CURSOR).strip())
                 self.mode = "caption"
-                with contextlib.suppress(TelegramBadRequest):
-                    await self.thinking.message.delete()
+                if self.thinking.message is not None:
+                    with contextlib.suppress(TelegramBadRequest, TelegramRetryAfter):
+                        await self.thinking.message.delete()
                 self._last = self.clock()
                 return
             except Exception:  # noqa: BLE001 — без картинки пишем текстом
@@ -162,11 +163,15 @@ class LiveAnswer:
                 log.debug("live edit failed: %r", e)
             self._last = self.clock()
 
+    async def _chat_send(self, text: str, **kw) -> Message:
+        send = self.chat.reply if self.reply else self.chat.answer
+        return await send(text, **kw)
+
     async def _below_card(self) -> None:
         """Подпись под картинкой — «ответ ниже», а текст печатается отдельными сообщениями."""
         with contextlib.suppress(TelegramBadRequest):
             await self.message.edit_caption(caption=BELOW)
-        self.msgs = [await self.chat.answer("✍️")]
+        self.msgs = [await self._chat_send("✍️")]
         self.mode, self._shown = "card_text", None
 
     async def _roll(self, body_html: str) -> None:
@@ -175,7 +180,7 @@ class LiveAnswer:
         while len(self.msgs) < len(parts):
             done = len(self.msgs) - 1
             await _edit(self.msgs[done], parts[done])
-            self.msgs.append(await self.chat.answer(parts[done + 1] + CURSOR))
+            self.msgs.append(await self._chat_send(parts[done + 1] + CURSOR))
             self._shown = None
 
     # -- финал ------------------------------------------------------------------------------------
@@ -246,9 +251,9 @@ class LiveAnswer:
 
     async def _answer(self, part: str, kb: InlineKeyboardMarkup | None) -> Message:
         try:
-            return await self.chat.answer(part, reply_markup=kb)
+            return await self._chat_send(part, reply_markup=kb)
         except TelegramBadRequest:  # битая разметка — хотя бы текстом
-            return await self.chat.answer(_TAG.sub("", part), reply_markup=kb, parse_mode=None)
+            return await self._chat_send(_TAG.sub("", part), reply_markup=kb, parse_mode=None)
 
 
 async def _edit(msg: Message, text: str, kb: InlineKeyboardMarkup | None = None) -> Message:

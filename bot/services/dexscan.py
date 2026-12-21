@@ -112,12 +112,19 @@ _NET_WORDS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("base", re.compile(r"(?i)(?<!\w)(base|бейс\w*|бэйс\w*)(?!\w)")),
     ("bsc", re.compile(r"(?i)(?<!\w)(bsc|bnb|бсц|бнб|бинанс смарт\w*)(?!\w)")),
     ("ethereum", re.compile(r"(?i)(?<!\w)(eth|ethereum|эфир\w*|эфириум\w*)(?!\w)")),
+    ("ton", re.compile(r"(?i)(?<!\w)(ton|тон[еау]?)(?!\w)")),
+    ("arbitrum", re.compile(r"(?i)(?<!\w)(arbitrum|arb|арбитрум\w*)(?!\w)")),
+    ("polygon", re.compile(r"(?i)(?<!\w)(polygon|pol|matic|полигон\w*|матик\w*)(?!\w)")),
+    ("avalanche", re.compile(r"(?i)(?<!\w)(avalanche|avax|аваланч\w*|авакс\w*)(?!\w)")),
+    ("optimism", re.compile(r"(?i)(?<!\w)(optimism|оптимизм\w*)(?!\w)")),
+    ("sui", re.compile(r"(?i)(?<!\w)(sui|суи)(?!\w)")),
+    ("tron", re.compile(r"(?i)(?<!\w)(tron|trx|трон[еау]?)(?!\w)")),
 )
 
 
 SCREEN = "newpools"
-# символы, которые парсер принимает за монеты, хотя это сети: «новые токены на солане»
-CHAIN_COINS = {"SOL", "ETH", "BNB"}
+# символы, которые парсер принимает за монеты, хотя это сети: «новые токены на солане / TON / BASE»
+CHAIN_COINS = {"SOL", "ETH", "BNB", "BSC", "BASE", "TON", "ARB", "OP", "POL", "MATIC", "AVAX", "SUI", "TRX"}
 
 
 def screen_key(chain: str | None) -> str:
@@ -132,7 +139,7 @@ def is_screen(key: str) -> bool:
 def chain_of(key: str) -> str | None:
     """«newpools-solana» → "solana"; «newpools» → None (все сети)."""
     _, _, chain = key.partition("-")
-    return chain if chain in NETS else None
+    return chain if chain in GECKOTERMINAL_NETWORKS else None
 
 
 def detect(text: str) -> str | None:
@@ -447,7 +454,7 @@ class DexWatcher:
         now = self.now()
         scans: dict[str | None, list[Found]] = {}
         for chain in {None if w.symbol == ALL_CHAINS else w.symbol for w in watches}:
-            if chain is not None and chain not in NETS:
+            if chain is not None and chain not in GECKOTERMINAL_NETWORKS:
                 continue
             s = await scan(self.http, self.registry, self.health, chain, now=now)
             scans[chain] = [f for f in s.items if worth_push(f, now)]
