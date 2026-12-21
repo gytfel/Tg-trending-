@@ -178,18 +178,20 @@ class AnthropicProvider(Provider):
     @staticmethod
     def _error(model: str, e: Exception) -> AIError:
         """Ошибки SDK -> короткий AIError (от частных к общим: 401 → 400 → 429 → прочие → сеть)."""
+        status = getattr(e, "status_code", None)
+        body = str(getattr(e, "message", "") or "")[:600]
         if isinstance(e, anthropic.AuthenticationError):
             log.error("Claude: неверный ANTHROPIC_API_KEY")
-            return AIError("неверный ключ")
+            return AIError("неверный ключ", status=status or 401, body=body)
         if isinstance(e, anthropic.BadRequestError):
             log.error("Claude %s: некорректный запрос: %s", model, e.message)
-            return AIError("некорректный запрос")
+            return AIError("некорректный запрос", status=status or 400, body=body)
         if isinstance(e, anthropic.RateLimitError):
             log.warning("Claude %s: rate limit", model)
-            return AIError("лимит запросов")
+            return AIError("лимит запросов", status=status or 429, body=body)
         if isinstance(e, anthropic.APIStatusError):
             log.warning("Claude %s: ошибка API %s: %s", model, e.status_code, e.message)
-            return AIError(f"ошибка API {e.status_code}")
+            return AIError(f"ошибка API {e.status_code}", status=status, body=body)
         log.warning("Claude %s: нет соединения: %r", model, e)
         return AIError("нет соединения")
 
