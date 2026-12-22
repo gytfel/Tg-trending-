@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 
-from bot.sources.base import Category, Ctx, Metric, NoData, Scope, need, num
+from bot.sources.base import Category, Ctx, Metric, NoData, Scope, need, num, only_symbols
 from bot.sources.registry import planned, source
 
 MACRO = {"category": Category.MACRO, "scope": Scope.GLOBAL}
@@ -92,9 +93,141 @@ async def fred(ctx: Ctx):
     return out
 
 
+def _fmt_usd_compact(x: float) -> str:
+    ax = abs(x)
+    for div, suf in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if ax >= div:
+            return f"${ax / div:.1f}{suf}"
+    return f"${ax:.0f}"
+
+
+def _etf_coin(sym: str):
+    return lambda a: not a.contract and only_symbols(*sym.split(","))(a)
+
+
+@source(
+    "treasury", "US Treasury FiscalData", homepage="https://fiscaldata.treasury.gov", note="ликвидность (TGA)", **MACRO
+)
+async def treasury(ctx: Ctx):
+    d = await ctx.http.get_json(
+        "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/dts/operating_cash_balance",
+        {"page[size]": 25, "sort": "-record_date"},
+        ttl=3600,
+    )
+    rows = d.get("data") or []
+    closing: list[tuple[str, float]] = []
+    opening: dict[str, float] = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        acc = str(r.get("account_type") or "")
+        day = str(r.get("record_date") or "")
+        bal = num(r.get("close_today_bal")) or num(r.get("open_today_bal"))
+        if not day or bal is None:
+            continue
+        if "TGA" in acc and "Closing Balance" in acc:
+            closing.append((day, bal))
+        elif "TGA" in acc and "Opening Balance" in acc:
+            opening.setdefault(day, bal)
+    if not closing:
+        raise NoData("нет данных TGA")
+    day, bal_m = closing[0]
+    prev_m = opening.get(day) or (closing[1][1] if len(closing) > 1 else None)
+    chg = (bal_m - prev_m) / prev_m * 100 if prev_m else None
+    return Metric(
+        key="tga_balance", label="Счёт Минфина США (TGA)", value=round(bal_m * 1e6), unit="$", change=chg, note=day
+    )
+
+
+@source(
+    "ff_calendar",
+    "Экономический календарь (USD)",
+    homepage="https://www.forexfactory.com/calendar",
+    note="ближайшие важные события USD (CPI, FOMC, GDP)",
+    **MACRO,
+)
+async def ff_calendar(ctx: Ctx):
+    rows = await ctx.http.get_json("https://nfs.faireconomy.media/ff_calendar_thisweek.json", ttl=1800)
+    if not isinstance(rows, list):
+        raise NoData("нет календаря")
+    now = datetime.now(UTC)
+    horizon_lo, horizon_hi = now - timedelta(hours=6), now + timedelta(days=7)
+
+    def collect_events(impacts: tuple[str, ...]) -> list[tuple[datetime, str]]:
+        found: list[tuple[datetime, str]] = []
+        for r in rows:
+            if not isinstance(r, dict) or r.get("country") != "USD" or r.get("impact") not in impacts:
+                continue
+            raw_dt = str(r.get("date") or "")
+            try:
+                dt = datetime.fromisoformat(raw_dt)
+            except ValueError:
+                continue
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC)
+            if not (horizon_lo <= dt <= horizon_hi):
+                continue
+            title = str(r.get("title") or "").strip()
+            if not title:
+                continue
+            fc, pv = str(r.get("forecast") or "").strip(), str(r.get("previous") or "").strip()
+            details = f" ({fc} vs {pv})" if fc and pv else (f" (прогноз {fc})" if fc else "")
+            found.append((dt, f"{dt.astimezone(UTC).strftime('%d.%m')} {title}{details}"))
+        found.sort(key=lambda x: x[0])
+        return found
+
+    events = collect_events(("High",)) or collect_events(("Medium",))
+    if not events:
+        raise NoData("нет ближайших событий")
+    return Metric(key="macro_calendar", label="Макро-календарь USD", value=" · ".join(t for _, t in events[:3]))
+
+
+async def _sosovalue_one(ctx: Ctx, sym: str) -> Metric | None:
+    d = await ctx.http.get_json(
+        "https://openapi.sosovalue.com/openapi/v1/etfs/summary-history",
+        {"symbol": sym, "country_code": "US", "limit": 5},
+        headers={"x-soso-api-key": ctx.key or ""},
+        ttl=1800,
+    )
+    rows = d.get("data") if isinstance(d, dict) else None
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        flow = num(row.get("total_net_inflow"))
+        if flow is None:  # T+1 settlement: свежий незакрытый день может быть null
+            continue
+        assets = num(row.get("total_net_assets"))
+        note = str(row.get("date") or "")
+        if assets:
+            note = f"{note} · AUM {_fmt_usd_compact(assets)}".strip(" ·")
+        return Metric(
+            key=f"etf_flow_{sym.lower()}", label=f"Приток ETF {sym}", value=round(flow), unit="$", note=note or None
+        )
+    return None
+
+
+@source(
+    "sosovalue",
+    "SoSoValue (ETF)",
+    category=Category.MACRO,
+    scope=Scope.ANY,
+    homepage="https://sosovalue.com",
+    key="SOSOVALUE_API_KEY",
+    when=_etf_coin("BTC,ETH,SOL,XRP"),
+    note="спотовые ETF в США (есть бесплатный лимит)",
+)
+async def sosovalue(ctx: Ctx):
+    syms = [ctx.sym] if (ctx.asset and ctx.asset.symbol) else ["BTC", "ETH"]
+    items = [m for m in await asyncio.gather(*(_sosovalue_one(ctx, s) for s in syms)) if m is not None]
+    if not items:
+        raise NoData("нет данных ETF")
+    return items
+
+
 # --- в каталоге, ещё не подключены ---------------------------------------------
-planned("farside", "Farside (потоки ETF)", Category.MACRO, "https://farside.co.uk", note="парсинг HTML")
-planned("sosovalue", "SoSoValue (ETF)", Category.MACRO, "https://sosovalue.com", key="SOSOVALUE_API_KEY")
+planned("farside", "Farside (потоки ETF)", Category.MACRO, "https://farside.co.uk", note="защита Cloudflare")
 planned(
     "cme_fedwatch",
     "CME FedWatch",
@@ -108,7 +241,4 @@ planned(
     "https://tradingeconomics.com",
     key="TRADINGECONOMICS_API_KEY",
     note="экономический календарь",
-)
-planned(
-    "treasury", "US Treasury FiscalData", Category.MACRO, "https://fiscaldata.treasury.gov", note="ликвидность (TGA)"
 )

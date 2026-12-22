@@ -74,6 +74,12 @@ SOLANA_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 TON_RE = re.compile(r"^(?:EQ|UQ)[A-Za-z0-9_-]{46}$")
 
 
+def is_contract(value: str) -> bool:
+    """Похоже на адрес токена (EVM, Solana или TON), а не на короткий тикер."""
+    v = value.strip()
+    return bool(EVM_RE.match(v) or TON_RE.match(v) or SOLANA_RE.match(v))
+
+
 @dataclass(slots=True)
 class Asset:
     symbol: str | None = None

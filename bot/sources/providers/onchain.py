@@ -223,6 +223,26 @@ async def solana_tps(ctx: Ctx):
     return Metric(key="sol_tps", label="TPS Solana", value=round(txs / secs))
 
 
+@source("ultrasound", "ultrasound.money", homepage="https://ultrasound.money", when=only_symbols("ETH"), **ON)
+async def ultrasound(ctx: Ctx):
+    d = await ctx.http.get_json("https://ultrasound.money/api/v2/fees/burn-rates", ttl=300)
+    r1 = ((d.get("d1") or {}).get("rate")) if isinstance(d, dict) else None
+    per_min = need((r1 or {}).get("eth_per_minute"), "скорость сжигания")
+    burn_24h = per_min * 1440
+    usd_24h = (num((r1 or {}).get("usd_per_minute")) or 0) * 1440
+    r7 = (((d.get("d7") or {}).get("rate")) or {}).get("eth_per_minute") if isinstance(d, dict) else None
+    chg = (per_min - num(r7)) / num(r7) * 100 if num(r7) else None
+    note = f"~${usd_24h / 1e3:.1f}K/сут" if usd_24h >= 1000 else (f"~${usd_24h:.0f}/сут" if usd_24h else None)
+    return Metric(
+        key="eth_burn_24h",
+        label="Сожжено ETH за 24ч",
+        value=round(burn_24h, 1),
+        unit="ETH",
+        change=chg,
+        note=note,
+    )
+
+
 # --- в каталоге, ещё не подключены ---------------------------------------------
 planned(
     "glassnode",
@@ -272,7 +292,6 @@ planned(
 )
 planned("tronscan", "Tronscan", Category.ONCHAIN, "https://tronscan.org", key="TRONSCAN_API_KEY")
 planned("tonapi", "TonAPI", Category.ONCHAIN, "https://tonapi.io", key="TONAPI_KEY")
-planned("ultrasound", "ultrasound.money", Category.ONCHAIN, "https://ultrasound.money", note="эмиссия/сжигание ETH")
 planned(
     "artemis", "Artemis", Category.ONCHAIN, "https://www.artemis.xyz", key="ARTEMIS_API_KEY", note="активность сетей"
 )

@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from urllib.parse import quote_plus, urlsplit
 
-from bot.sources.base import Asset, Category, Ctx, NewsItem, NoData, Scope
+from bot.sources.base import Asset, Category, Ctx, Metric, NewsItem, NoData, Scope, num
 from bot.sources.http import Http, HttpError
 from bot.sources.registry import planned, source
 
@@ -410,6 +410,87 @@ async def gnews(ctx: Ctx):
     return relevant([n for n in items if n.title and n.url], None)
 
 
+def _tree_symbols(row: dict) -> set[str]:
+    syms: set[str] = {str(s).upper() for s in row.get("symbols") or [] if s}
+    for sg in row.get("suggestions") or []:
+        if isinstance(sg, dict) and sg.get("coin"):
+            syms.add(str(sg["coin"]).upper())
+    return syms
+
+
+@source(
+    "tree_of_alpha",
+    "Tree of Alpha",
+    category=Category.NEWS,
+    scope=Scope.ANY,
+    homepage="https://news.treeofalpha.com",
+    note="оперативный агрегатор новостей и постов",
+)
+async def tree_of_alpha(ctx: Ctx):
+    rows = await ctx.http.get_json("https://news.treeofalpha.com/api/news", {"limit": 25}, ttl=180)
+    if not isinstance(rows, list):
+        raise NoData("нет новостей")
+    sym = ctx.asset.symbol.upper() if (ctx.asset and ctx.asset.symbol) else None
+    pat = mention_re(ctx.asset) if ctx.asset is not None else None
+    now = datetime.now(UTC)
+    items: list[NewsItem] = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        title = clean(r.get("en") or r.get("title"))
+        url = str(r.get("url") or "").strip()
+        if not title or not url:
+            continue
+        ts = num(r.get("time"))
+        pub = datetime.fromtimestamp(ts / 1000 if ts and ts > 1e11 else ts, UTC) if ts and ts > 0 else None
+        if pub is not None and now - pub > MAX_AGE:
+            continue
+        if ctx.asset is not None:
+            matched = bool(sym and sym in _tree_symbols(r)) or bool(pat and pat.search(title))
+            if not matched:
+                continue
+        src = str(r.get("sourceName") or r.get("source") or "TreeNews").strip()
+        items.append(NewsItem(title=title, url=url, published=pub, source=src))
+    if not items:
+        raise NoData("нет свежих новостей")
+    return items[:5]
+
+
+@source(
+    "coinmarketcal",
+    "CoinMarketCal",
+    category=Category.NEWS,
+    scope=Scope.SYMBOL,
+    homepage="https://coinmarketcal.com",
+    key="COINMARKETCAL_API_KEY",
+    note="календарь криптособытий (листинги, апгрейды)",
+)
+async def coinmarketcal(ctx: Ctx):
+    coin = ctx.asset.coingecko_id if ctx.asset and ctx.asset.coingecko_id else ctx.sym.lower()
+    rows = await ctx.http.get_json(
+        "https://api.coinmarketcal.com/v2/events",
+        {"coins": coin, "limit": 4},
+        headers={"x-api-key": ctx.key or "", "Accept": "application/json"},
+        ttl=3600,
+    )
+    items_raw = rows.get("body") if isinstance(rows, dict) else rows
+    if not isinstance(items_raw, list):
+        raise NoData("нет событий")
+    parts: list[str] = []
+    for ev in items_raw:
+        if not isinstance(ev, dict):
+            continue
+        title = clean(ev.get("title") if isinstance(ev.get("title"), str) else (ev.get("title") or {}).get("en"))
+        date = str(ev.get("displayedDate") or str(ev.get("date") or "")[:10]).strip()
+        if title:
+            parts.append(f"{date}: {title}" if date else title)
+        if len(parts) >= 3:
+            break
+    if not parts:
+        raise NoData("событий нет")
+    return Metric(key="crypto_events", label="События (CoinMarketCal)", value=" · ".join(parts))
+
+
 # --- в каталоге, ещё не подключены ---------------------------------------------
 planned("messari_news", "Messari News", Category.NEWS, "https://messari.io/news", key="MESSARI_API_KEY")
 planned(
@@ -418,15 +499,4 @@ planned(
     Category.NEWS,
     "https://developers.coindesk.com",
     key="COINDESK_API_KEY",
-)
-planned(
-    "coinmarketcal",
-    "CoinMarketCal",
-    Category.NEWS,
-    "https://coinmarketcal.com",
-    key="COINMARKETCAL_API_KEY",
-    note="календарь событий",
-)
-planned(
-    "tree_of_alpha", "Tree of Alpha", Category.NEWS, "https://news.treeofalpha.com", note="быстрая лента, websocket"
 )
