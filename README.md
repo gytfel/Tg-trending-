@@ -1,7 +1,7 @@
 # Tg-trending — Telegram-бот «ИИ-аналитик» для крипторынка
 
 Бот разбирает монету по тикеру, адресу контракта или вопросу своими словами.
-Он параллельно опрашивает **160+ источников без ключей** (всего в каталоге 261),
+Он параллельно опрашивает **165+ источников без ключей** (всего в каталоге 263),
 собирает отчёт и даёт вывод через Claude. Ещё в боте есть слежки за ценой и
 «навыки»: 14 встроенных (в том числе теханализ, тейки, дивергенции, волатильность, ликвидации, разлоки, киты и свод), которые работают даже без ключа ИИ, и свои — сохранённые
 правила и шаблоны ответа.
@@ -27,7 +27,7 @@
 | Свободный текст | `BTC`, `$HYPE`, `сравни ARB и OP`, адрес `0x…` / Solana / TON, `что на рынке?` |
 | Ответ | **Картинка-карточка** с ценой, графиком за 7 дней и главными метриками + **живой текст** с выделенными цифрами (пишет ИИ, без ключа — шаблон). Под кнопкой «📋 Подробно» — полный отчёт: биржи и спред, фандинг и OI, L/S, опционы, DEX, TVL, ончейн, соцсети, новости, рыночный фон, рой агентов |
 | Контракт | Ликвидность, объём, сделки, возраст пула, держатели и концентрация, **проверка на скам** (GoPlus, Honeypot.is, RugCheck) |
-| 🔔 **Слежки** | `BTC > 120000`, `ETH < 3000`, `SOL ±5%`, `TON +10%`; фоновая проверка раз в минуту и уведомление со ссылкой на разбор. Плюс 📰 важные новости и листинги по монете (кнопка «📰 Новости BTC» под разбором или «следи за новостями SOL») и 🆕 все листинги и делистинги Binance и Bybit |
+| 🔔 **Слежки** | `BTC > 120000`, `ETH < 3000`, `SOL ±5%`, `TON +10%`, DEX-контракты (`0x… > 0.001`, `0x… ликв < 50k`), метрики (`BTC фандинг > 0.05%`, `фандинг ±0.05%`, `ETH oi +15%`, `F&G < 25`); фоновая проверка раз в минуту. Плюс 📰 важные новости и листинги по монете и 🆕 все листинги и делистинги Binance и Bybit |
 | 📊 **Скринер** | Списки монет по всему рынку, без ИИ и без расхода запаса: 🔥 фандинг (где перегреты лонги и шорты, Binance + Bybit, ставка приведена к 8 ч), 🚀 рост и 📉 падение за сутки (топ-250 CoinGecko, при лимите — Binance), 📊 аномальный объём (оборот относительно капы), 🆕 новые фьючерсы за 2 недели. Кнопка на экране «Разобрать монету», `/screener` или словами: «где самый высокий фандинг», «что растёт», «новые листинги» |
 | 📈 **Акции и фондовый рынок** | «почему упали акции Nvidia», «что с Nasdaq», «как ставка ФРС повлияет на рынок»: котировки Yahoo Finance (S&P 500, Nasdaq, Dow, VIX, доллар, доходность 10-летних облигаций, золото, нефть и названные компании — Nvidia, Tesla, Apple, Microsoft, Strategy, Coinbase и др.), новости именно по теме из Google News на английском и русском, крипторынок — строкой фона. Ответ текстом, без картинки крипторынка; с ключом ИИ модель объясняет «почему» по этим котировкам и заголовкам |
 | 📖 **Вопросы без монеты** | «что такое сквиз лонгов», «в чём разница между RSI и MACD», «MVRV это что» — ответ из словаря трейдера (55+ терминов: фандинг, OI, ликвидации, плечо, дивергенции, разлоки, рагпул, honeypot, MVRV…): мгновенно, без ИИ и без расхода запаса, с кнопкой «▶️ посмотреть вживую» на данных. С ключом ИИ — кнопка «🧠 Подробнее с ИИ», а вопросы, которых нет в словаре, ИИ объясняет сам и связывает с рынком сейчас |
@@ -444,12 +444,12 @@ python -m bot.sources.probe BTC --only binance,okx,coingecko -v
 | 📊 Агрегаторы | 12 + 7 / 26 | CoinGecko, CoinPaprika, CoinLore, DefiLlama Prices, топ монет для «Рынок · 24ч»; CMC, CoinCap, LiveCoinWatch, CryptoCompare, Tokenomist (разлоки)… по ключу |
 | 🦄 DEX | 6 + 1 / 17 | DexScreener, GeckoTerminal (пулы и график), Jupiter, тренды и бусты; Birdeye по ключу |
 | 🧱 DeFi | 9 / 15 | DefiLlama: TVL протокола и сети, комиссии и выручка, доходности, раунды, стейблкоины, объём DEX; Lido |
-| ⛓ Ончейн | 8 + 2 / 24 | mempool.space, Blockchain.com, Blockchair, Coin Metrics (MVRV, активные адреса), газ ETH, Solana RPC; Etherscan и Whale Alert (киты) по ключу |
+| ⛓ Ончейн | 9 + 2 / 24 | mempool.space, Blockchain.com, Blockchair, Coin Metrics (MVRV, активные адреса), газ ETH, сожжённый ETH (ultrasound.money), Solana RPC; Etherscan и Whale Alert (киты) по ключу |
 | 🛡 Безопасность | 3 / 9 | GoPlus (EVM и Solana), Honeypot.is, RugCheck |
-| 🌡 Настроения | 1 + 2 / 9 | Fear & Greed; CMC F&G и LunarCrush по ключу |
-| 📰 Новости | 57 + 8 / 69 | 50 RSS-лент (CoinDesk, Cointelegraph, The Block, Decrypt, DL News, Protos, Wu Blockchain, блоги Ethereum и Kraken, ForkLog, Incrypted, BeInCrypto RU…; если сайт закрыт для ботов или лента переехала — его заголовки через Google News), объявления Binance, Bybit, OKX и KuCoin, Telegram-каналы, Google News EN/RU; X (Twitter), CryptoPanic, NewsAPI, NewsData.io, Finnhub, GNews, CryptoCompare по ключу |
-| 💬 Соцсети | 5 / 13 | Reddit, 4chan /biz/, StockTwits, Hacker News, Mastodon |
-| 🌍 Макро | 3 + 1 / 9 | Yahoo Finance (DXY, S&P 500, Nasdaq, золото, VIX, UST 10Y), курсы ЕЦБ и ЦБ РФ; FRED по ключу |
+| 🌡 Настроения | 2 + 2 / 9 | Fear & Greed, Polymarket (крипто-исходы); CMC F&G и LunarCrush по ключу |
+| 📰 Новости | 58 + 9 / 69 | 50 RSS-лент (CoinDesk, Cointelegraph, The Block, Decrypt, DL News, Protos, Wu Blockchain, блоги Ethereum и Kraken, ForkLog, Incrypted, BeInCrypto RU…; если сайт закрыт для ботов или лента переехала — его заголовки через Google News), Tree of Alpha, объявления Binance, Bybit, OKX и KuCoin, Telegram-каналы, Google News EN/RU; X (Twitter), CoinMarketCal (события), CryptoPanic, NewsAPI, NewsData.io, Finnhub, GNews, CryptoCompare по ключу |
+| 💬 Соцсети | 5 / 11 | Reddit, 4chan /biz/, StockTwits, Hacker News, Mastodon |
+| 🌍 Макро | 5 + 3 / 11 | Yahoo Finance (DXY, S&P 500, Nasdaq, золото, VIX, UST 10Y), экономический календарь USD (CPI/FOMC), счёт Минфина США TGA (FiscalData), курсы ЕЦБ и ЦБ РФ; спотовые ETF (SoSoValue, CoinGlass) и FRED по ключу |
 
 Как работает сбор:
 
@@ -573,9 +573,9 @@ ruff check bot tests
 
 ## Что дальше (идеи)
 
-- [ ] Подключить источники из планов по приоритету: CoinGlass (ликвидации), Glassnode/CryptoQuant, Token Unlocks, Farside (ETF), X/Twitter, Telegram-каналы
+- [x] Подключить новые источники: спотовые ETF (SoSoValue, CoinGlass), календарь макро- и криптособытий (USD calendar, CoinMarketCal), Polymarket, TGA Минфина США, ultrasound.money, Tree of Alpha
 - [x] Слежка за важными новостями и листингами
-- [ ] Слежки по контрактам (цена с DEX) и по метрикам (фандинг, OI, F&G)
+- [x] Слежки по контрактам (цена с DEX и ликвидность) и по метрикам (фандинг, OI, F&G)
 - [ ] Свечи и теханализ (RSI, уровни) по OHLCV бирж, графики картинкой
 - [ ] Тарифы и оплата (Telegram Stars), рефералка, история разборов
 - [ ] Redis для FSM и кеша, Postgres вместо SQLite, вебхуки вместо polling
