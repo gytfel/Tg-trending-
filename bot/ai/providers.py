@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -51,6 +52,13 @@ def base_url_env(provider: str) -> str:
 
 # у новых моделей OpenAI лимит ответа называется иначе
 MAX_TOKENS_PARAM = {"openai": "max_completion_tokens"}
+DEFAULT_TEMPERATURE = 0.35
+_NO_TEMP = re.compile(r"(?i)(?:^|[-_/])(?:o[134]|gpt-5|deepseek-reasoner|reasoner|r1|thinking)(?=$|[-_:/])")
+
+
+def _supports_temperature(model: str) -> bool:
+    """Не передаём temperature думающим моделям и gpt-5 — часть API отклоняет этот параметр."""
+    return not _NO_TEMP.search(model)
 
 
 class AIError(Exception):
@@ -268,6 +276,8 @@ class OpenAICompatProvider(Provider):
             ],
             MAX_TOKENS_PARAM.get(self.name, "max_tokens"): max_tokens,
         }
+        if _supports_temperature(model):
+            body["temperature"] = DEFAULT_TEMPERATURE
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -304,6 +314,8 @@ class OpenAICompatProvider(Provider):
             MAX_TOKENS_PARAM.get(self.name, "max_tokens"): max_tokens,
             "stream": True,
         }
+        if _supports_temperature(model):
+            body["temperature"] = DEFAULT_TEMPERATURE
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
