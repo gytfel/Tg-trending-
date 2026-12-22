@@ -245,6 +245,57 @@ def test_version_order_ignores_param_count_and_prefers_newer():
     assert version_order("gemini-2-flash") < version_order("deepseek-chat")
 
 
+async def test_tiny_models_lose_to_strong_models_in_balanced_and_quality():
+    http = (
+        FakeHttp()
+        .add(
+            "openrouter.ai/api/v1/models",
+            {
+                "data": [
+                    {
+                        "id": "meta-llama/llama-3.1-8b-instruct:free",
+                        "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                    },
+                    {
+                        "id": "google/gemma-2-9b-it:free",
+                        "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                    },
+                    {
+                        "id": "nvidia/nemotron-nano-9b-v2:free",
+                        "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                    },
+                    {
+                        "id": "qwen/qwen-2.5-72b-instruct:free",
+                        "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                    },
+                    {
+                        "id": "deepseek/deepseek-chat:free",
+                        "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                    },
+                ]
+            },
+        )
+        .add(
+            "api.anthropic.com/v1/models",
+            {"data": [{"id": "claude-opus-5-5"}, {"id": "claude-sonnet-5-5"}, {"id": "claude-haiku-5-5"}]},
+        )
+    )
+
+    hub = RoutingHub({"OPENROUTER_API_KEY": "fake"})
+    balanced_free = ModelRouter(http, hub, policy="balanced")
+    free_quick = await balanced_free.candidates("quick")
+    assert free_quick[0].model in ("deepseek/deepseek-chat:free", "qwen/qwen-2.5-72b-instruct:free")
+    assert "8b" not in free_quick[0].model and "9b" not in free_quick[0].model and "nano" not in free_quick[0].model
+
+    hub_all = RoutingHub({"ANTHROPIC_API_KEY": "fake", "OPENROUTER_API_KEY": "fake"})
+    quality = ModelRouter(http, hub_all, policy="quality")
+    qual_quick = await quality.candidates("quick", ModelRef.parse("claude-opus-5-5"))
+    assert qual_quick[0].model == "claude-sonnet-5-5"
+    qual_swarm = await quality.candidates("swarm", ModelRef.parse("claude-opus-5-5"))
+    assert qual_swarm[0].model != "claude-opus-5-5"
+    assert "8b" not in qual_swarm[0].model and "nano" not in qual_swarm[0].model
+
+
 async def test_build_services_auto_by_default_and_persists_overrides(tmp_path):
     db_file = str(tmp_path / "bot.sqlite3")
     settings = Settings(bot_token="1:TEST", database_path=db_file)
