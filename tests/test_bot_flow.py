@@ -827,34 +827,51 @@ def assert_growing(texts: list[str]) -> None:
     assert lengths == sorted(lengths) and len(set(lengths)) == len(lengths)  # текст только прибавляется
 
 
-async def test_card_mode_sends_photo_first_even_when_drafts_enabled(registry, dispatcher):
+async def test_draft_thinking_then_card_text_typed_in_draft(registry, dispatcher):
     session, feed, svc = await draft_env(registry, dispatcher)
     try:
         await feed(msg("разбери BTC"))
-        assert session.drafts() == []  # в режиме карточек черновик не открываем, чтобы фото всегда было сверху
+        drafts = session.drafts()
+        assert drafts[0].text.startswith("✱ <b>Думаю") and drafts[0].chat_id == UID
+        assert len({d.draft_id for d in drafts}) == 1  # один id — Telegram анимирует переходы
+        # «Думаю…» — в черновике, отдельного сообщения нет
+        assert not any(t.startswith("✱ <b>Думаю") for t in session.texts())
+        typed = [d.text for d in drafts if not d.text.startswith("✱ <b>Думаю")]
+        assert len(typed) >= 5
+        assert_growing(typed)
+        # текст дописан — и только тогда одно сообщение: картинка сверху, этот же текст подписью, кнопки
         photos = [r for r in session.requests if isinstance(r, SendPhoto)]
-        edits = [r for r in session.requests if isinstance(r, EditMessageCaption)]
-        assert len(photos) == 1 and edits
-        assert "<b>Bitcoin $100" in edits[-1].caption and "📋 Подробно" in session.buttons(edits[-1])
-        assert any(isinstance(r, DeleteMessage) for r in session.requests)  # «Думаю…» убрали
+        assert len(photos) == 1 and session.requests[-1] is photos[0]
+        photo = photos[0]
+        assert "<b>Bitcoin $100" in photo.caption and photo.caption.startswith(typed[-1].rstrip()[:50])
+        assert session.requests.index(photo) > max(session.requests.index(d) for d in drafts)
+        assert "📋 Подробно" in session.buttons(photo) and "🔔 Следить за BTC" in session.buttons(photo)
+        assert not any(isinstance(r, SendMessage) for r in session.requests)  # никаких лишних сообщений
         await feed(cb("rp:details", message_id=max(svc.reports)[1]))  # кнопки под картинкой работают
         assert "✱ <b>Bitcoin</b> · BTC · #1" in session.last().text
     finally:
         await svc.db.close()
 
 
-async def test_card_long_ai_answer_keeps_photo_above_text_when_drafts_enabled(registry, dispatcher):
+async def test_draft_long_card_answer_dismisses_draft_before_photo(registry, dispatcher):
     session, feed, svc = await draft_env(registry, dispatcher, hub=LongHub())
     try:
         await feed(msg("разбери BTC подробно"))
-        assert session.drafts() == []
+        assert session.drafts()  # во время генерации текст шёл в черновике
+        sent_msgs = [r for r in session.requests if isinstance(r, SendMessage)]
+        dismiss = sent_msgs[0]
+        assert dismiss.text == "…" and dismiss.disable_notification is True
+        deletes = [r for r in session.requests if isinstance(r, DeleteMessage)]
         photo = [r for r in session.requests if isinstance(r, SendPhoto)][0]
-        caption_edits = [r for r in session.requests if isinstance(r, EditMessageCaption)]
-        assert caption_edits[-1].caption == "👇 Ответ — ниже"
-        answer_msgs = [r for r in session.requests if isinstance(r, SendMessage) and r.text == "✍️"]
-        assert answer_msgs
-        assert session.requests.index(photo) < session.requests.index(answer_msgs[0])
-        assert session.last().reply_markup is not None and "Пункт 29:" in session.last().text
+        final = sent_msgs[-1]
+        assert photo.caption == "👇 Ответ — ниже"
+        assert (
+            session.requests.index(dismiss)
+            < session.requests.index(deletes[0])
+            < session.requests.index(photo)
+            < session.requests.index(final)
+        )
+        assert "Пункт 29:" in final.text and final.reply_markup is not None
     finally:
         await svc.db.close()
 
@@ -874,25 +891,26 @@ async def test_draft_text_report(registry, dispatcher):
         await svc.db.close()
 
 
-async def test_ai_answer_streams_below_card_even_with_drafts_enabled(registry, dispatcher):
+async def test_ai_answer_streams_via_draft(registry, dispatcher):
     hub = StreamingHub()
     session, feed, svc = await draft_env(registry, dispatcher, hub=hub)
     try:
         await feed(msg("разбери BTC"))
         assert hub.streamed > 10
-        assert session.drafts() == []
-        photo = [r for r in session.requests if isinstance(r, SendPhoto)][0]
-        edits = [r for r in session.requests if isinstance(r, EditMessageCaption)]
-        assert photo.reply_markup is None and len(edits) >= 3
-        assert edits[-1].caption.startswith("BTC держится у <b>$100K</b>")
-        assert "📋 Подробно" in session.buttons(edits[-1])
-        assert any(isinstance(r, DeleteMessage) for r in session.requests)
+        typed = [d.text for d in session.drafts() if not d.text.startswith("✱ <b>Думаю")]
+        assert len(typed) >= 3 and typed[0].startswith("BTC")  # текст идёт прямо из модели
+        assert_growing(typed)
+        assert not any(t.endswith("▍") for t in typed)  # черновик анимирует сам — без курсора
+        photo = session.requests[-1]  # картинка — последней, когда ИИ дописал
+        assert isinstance(photo, SendPhoto) and photo.caption.startswith("BTC держится у <b>$100K</b>")
+        assert "📋 Подробно" in session.buttons(photo)
+        assert not any(isinstance(r, (SendMessage, EditMessageCaption, EditMessageText)) for r in session.requests)
     finally:
         await svc.db.close()
 
 
 async def test_drafts_unsupported_fall_back_to_edits(registry, dispatcher):
-    session, feed, svc = await draft_env(registry, dispatcher, report_style="text")
+    session, feed, svc = await draft_env(registry, dispatcher)
     session.drafts_supported = False
     try:
         await feed(msg("разбери BTC"))
@@ -900,8 +918,9 @@ async def test_drafts_unsupported_fall_back_to_edits(registry, dispatcher):
         assert not tg_draft.drafts_available()
         thinking = [r for r in session.requests if isinstance(r, SendMessage)][0]
         assert thinking.text.startswith("✱ <b>Думаю")  # «Думаю…» обычным сообщением
-        edits = [r for r in session.requests if isinstance(r, EditMessageText)]
-        assert any(e.text.endswith("▍") for e in edits) and edits[-1].reply_markup is not None
+        photo = [r for r in session.requests if isinstance(r, SendPhoto)][-1]
+        edits = [r for r in session.requests if isinstance(r, EditMessageCaption)]
+        assert photo.caption.endswith("▍") and edits and edits[-1].reply_markup is not None
         before = len(session.requests)
         await feed(msg("разбери BTC"))
         assert len(session.drafts()) == 1 and len(session.requests) > before  # второй раз даже не пробует
@@ -1618,7 +1637,7 @@ async def test_synth_skill_on_its_own(env):
 
 
 async def test_draft_preserves_topic_thread_id(registry, dispatcher):
-    session, feed, svc = await draft_env(registry, dispatcher, report_style="text")
+    session, feed, svc = await draft_env(registry, dispatcher)
     try:
         await feed(msg("разбери BTC", thread_id=77))
         drafts = session.drafts()
