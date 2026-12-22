@@ -39,7 +39,6 @@ from aiogram.types import (
 )
 
 from bot.ai import AIError, AIHub
-from bot.app import build_dispatcher
 from bot.config import Settings
 from bot.db import Database
 from bot.handlers import draft as tg_draft
@@ -224,12 +223,6 @@ TOP_COINS = [
         ("ada", 0.7, 0.2, 2.5e10),
     ]
 ]
-
-
-@pytest.fixture(scope="session")
-def dispatcher():
-    # Роутеры модульные и подключаются один раз — как и в проде; сервисы подставляем на каждый апдейт.
-    return build_dispatcher(None)  # type: ignore[arg-type]
 
 
 async def make_env(registry, dispatcher, hub=None, **overrides):
