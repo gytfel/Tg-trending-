@@ -24,7 +24,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 
-from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramRetryAfter
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup, Message
 
 from bot.formatting import html_prefix, split_message
@@ -206,7 +206,7 @@ class LiveAnswer:
             log.exception("live card failed")
             return await self._send_parts(caption, kb)
         try:
-            sent = await send_card(self.chat, png, caption, kb, reply=self.reply)
+            sent = await send_card(self.chat, png, caption, kb, reply=self.reply, has_draft=True)
         except TelegramBadRequest as e:
             log.warning("картинка не отправилась (%s) — только текст", e)
             sent = None
@@ -269,12 +269,35 @@ async def _edit(msg: Message, text: str, kb: InlineKeyboardMarkup | None = None)
     return msg
 
 
+async def dismiss_draft(chat: Message, *, reply: bool = False) -> None:
+    """Закрывает активный черновик Telegram (sendMessageDraft) перед отправкой фото и текста.
+
+    Отдельного метода отмены черновика в Bot API нет: если отправить sendPhoto при открытом
+    черновике, а затем sendMessage, Telegram оставляет текст на месте черновика выше фото.
+    Короткое беззвучное сообщение и его удаление закрывают черновик и сохраняют порядок «фото → текст».
+    """
+    send = chat.reply if reply else chat.answer
+    try:
+        tmp = await send("…", disable_notification=True)
+        with contextlib.suppress(TelegramBadRequest, TelegramRetryAfter):
+            await tmp.delete()
+    except TelegramAPIError as e:
+        log.debug("не удалось закрыть черновик перед отправкой карточки: %r", e)
+
+
 async def send_card(
-    chat: Message, png: bytes, caption: str, kb: InlineKeyboardMarkup | None, *, reply: bool = False
+    chat: Message,
+    png: bytes,
+    caption: str,
+    kb: InlineKeyboardMarkup | None,
+    *,
+    reply: bool = False,
+    has_draft: bool = False,
 ) -> Message | None:
     """Картинка с текстом подписью и кнопками. Длинный текст — картинка, а текст следом.
 
-    None — подпись не прошла (битая разметка): картинка уже в чате, текст пусть отправит вызывающий.
+    None — подпись не прошла (битая разметка) или длиннее лимита: картинка уже в чате,
+    текст пусть отправит вызывающий. При has_draft=True черновик закрывается до отправки фото.
     """
     send = chat.reply_photo if reply else chat.answer_photo
     photo = BufferedInputFile(png, filename="trending.png")
@@ -284,5 +307,7 @@ async def send_card(
         except TelegramBadRequest as e:
             log.debug("подпись не прошла (%s) — текст отдельным сообщением", e)
             photo = BufferedInputFile(png, filename="trending.png")
+    if has_draft:
+        await dismiss_draft(chat, reply=reply)
     await send(photo, caption=BELOW if caption else None)
     return None
