@@ -156,6 +156,18 @@ async def test_openai_compat_roundtrip(compat_server):
     assert seen["auth"] == "Bearer sk-ds"
     assert seen["body"]["messages"] == [{"role": "system", "content": "sys"}, {"role": "user", "content": "вопрос"}]
     assert seen["body"]["max_tokens"] == 500
+    assert seen["body"]["temperature"] == 0.35
+
+
+@pytest.mark.parametrize("model", ["o3-mini", "gpt-5", "gpt-5-mini", "deepseek-reasoner", "deepseek/deepseek-r1:free"])
+async def test_openai_compat_omits_temperature_for_reasoning_models(compat_server, model):
+    base, seen = compat_server
+    prov = OpenAICompatProvider("openai", base, "sk-oa", timeout=5)
+    try:
+        await prov.complete(model, "sys", "вопрос", max_tokens=500)
+    finally:
+        await prov.close()
+    assert "temperature" not in seen["body"]
 
 
 async def test_openai_uses_max_completion_tokens(compat_server):
@@ -228,6 +240,18 @@ async def test_lead_error_returns_none():
 
 def test_to_html():
     assert to_html("## Итог\n**рост** <b>") == "Итог\n<b>рост</b> &lt;b&gt;"
+    assert to_html("__важно__ `BTC` **тут `x`**\n---\nконец") == (
+        "<b>важно</b> <code>BTC</code> <b>тут <code>x</code></b>\nконец"
+    )
+
+
+def test_prompts_require_clean_russian_and_exact_names():
+    from bot.services.llm import CHART_PROMPT, SYSTEM_PROMPT
+    from bot.services.swarm import AGENT_SYSTEM
+
+    assert "кальки" in SYSTEM_PROMPT and "не искажай" in SYSTEM_PROMPT.lower()
+    assert "кальки" in CHART_PROMPT and "точно" in CHART_PROMPT
+    assert "кальки" in AGENT_SYSTEM and "точно" in AGENT_SYSTEM
 
 
 # --- поток: текст по мере генерации --------------------------------------------------------------

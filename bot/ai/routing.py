@@ -50,6 +50,8 @@ _SMART = re.compile(
     r"deepseek.*(?:reason|r1)|gemini.*pro|mistral.*(?:large|medium)|qwen.*(?:235b|72b)|grok"
 )
 _LIGHT = re.compile(r"haiku|flash|mini|nano|lite|small|instant|gemma|llama|deepseek-chat|\b[78]b\b")
+_TINY = re.compile(r"(?:^|[-_/])[1-9]b(?=$|[-_:])|(?:^|[-_/])(?:nano|lite)(?=$|[-_:])")
+_STRONG_QUICK = re.compile(r"(?:^|[-_/])(?:70|72|120|235)b(?=$|[-_:])")
 _REASONER = re.compile(r"reason|reasoner|-r1(?:-|$)|thinking|\bo[134](?:-|$)")
 _NEWS_FAMILY = re.compile(r"sonnet|gemini|gpt-[45]|mistral|deepseek|qwen")
 _SWARM_JSON_GOOD = re.compile(r"haiku|flash|deepseek-chat|gpt-4o-mini|gpt-4\.1-mini|gpt-5-mini|llama.*70b")
@@ -102,6 +104,8 @@ def _tier_bonus(task: Task, policy: Policy, tier: Tier) -> int:
             return -1000
         if policy == "economy":
             return {"free": 90, "budget": 45, "smart": 10}[tier]
+        if policy == "quality" and task == "quick":
+            return {"smart": 75, "budget": 45, "free": 15}[tier]
         return {"free": 45, "budget": 45, "smart": 10}[tier]
     # analysis | news | vision
     if policy == "economy":
@@ -116,10 +120,13 @@ def _score(task: Task, policy: Policy, ref: ModelRef) -> tuple:
     name = ref.model.lower()
     tier = model_tier(ref.provider, name)
     score = _tier_bonus(task, policy, tier)
+    tiny = bool(_TINY.search(name))
 
     if task in ("quick", "swarm", "swarm_news"):
-        if _LIGHT.search(name):
+        if _LIGHT.search(name) and (policy == "economy" or not tiny):
             score += 25
+        if task == "quick" and policy != "economy" and _STRONG_QUICK.search(name):
+            score += 15
         if _REASONER.search(name):
             score -= 250 if task.startswith("swarm") else 220
         if task.startswith("swarm") and _SWARM_JSON_GOOD.search(name):
@@ -136,8 +143,11 @@ def _score(task: Task, policy: Policy, ref: ModelRef) -> tuple:
 
     if any(tag in name for tag in ("preview", "experimental", "-exp", "coder", "codex", "deep-research")):
         score -= 15 if task in ("quick", "swarm", "swarm_news") else 6
-    if any(tag in name for tag in ("nano", "lite", "-8b", "-7b")):
-        score += 4 if task in ("quick", "swarm") else -12
+    if tiny:
+        if policy == "economy" and task in ("quick", "swarm"):
+            score += 4
+        else:
+            score -= 25 if task in ("quick", "swarm", "swarm_news") else 30
     return -score, *models.version_order(name)
 
 
