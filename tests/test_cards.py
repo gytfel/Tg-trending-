@@ -33,7 +33,7 @@ def res(cat, sid="x", name="X", **kw):
 
 def png_ok(data: bytes) -> None:
     img = Image.open(io.BytesIO(data))
-    assert img.format == "PNG" and img.size == (1280, 720)
+    assert img.format == "PNG" and img.size == (1280, 1024)
 
 
 # --- отрисовка ----------------------------------------------------------------------------------

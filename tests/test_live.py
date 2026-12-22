@@ -101,7 +101,7 @@ async def test_long_answer_moves_below_card():
     await live.begin(CARD)
     clock.t += 1
     await live.update("слово " * 400)  # длиннее подписи — подпись «ответ ниже», текст сообщением под картинкой
-    assert ("caption", "👇 Ответ — ниже", None) in log and live.mode == "card_text"
+    assert ("caption", "", None) in log and live.mode == "card_text"
     assert ("new", "✍️", None) in log and log[-1][0] == "text" and log[-1][1].endswith("▍")
     sent = await live.finish("слово " * 400, "отчёт", "KB")
     assert sent.name == "new" and log[-1] == ("text", "слово " * 400, "KB")

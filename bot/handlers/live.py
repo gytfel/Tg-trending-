@@ -37,7 +37,7 @@ log = logging.getLogger(__name__)
 
 CAPTION_SHOW = 1000  # пока текст пишется, в подписи держим запас до лимита 1024
 TEXT_SHOW = 3900  # и в сообщении — до лимита 4096; длиннее — продолжение в следующем сообщении
-BELOW = "👇 Ответ — ниже"  # подпись под картинкой, когда ответ не влез в неё
+BELOW = ""  # длинный ответ: фото без подписи, весь текст отдельным сообщением
 _TAG = re.compile(r"<[^>]+>")
 
 
@@ -168,9 +168,9 @@ class LiveAnswer:
         return await send(text, **kw)
 
     async def _below_card(self) -> None:
-        """Подпись под картинкой — «ответ ниже», а текст печатается отдельными сообщениями."""
+        """Убираем подпись под картинкой, а текст печатается отдельными сообщениями."""
         with contextlib.suppress(TelegramBadRequest):
-            await self.message.edit_caption(caption=BELOW)
+            await self.message.edit_caption(caption="")
         self.msgs = [await self._chat_send("✍️")]
         self.mode, self._shown = "card_text", None
 
@@ -309,5 +309,5 @@ async def send_card(
             photo = BufferedInputFile(png, filename="trending.png")
     if has_draft:
         await dismiss_draft(chat, reply=reply)
-    await send(photo, caption=BELOW if caption else None)
+    await send(photo, caption=None)
     return None

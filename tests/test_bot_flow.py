@@ -864,7 +864,7 @@ async def test_draft_long_card_answer_dismisses_draft_before_photo(registry, dis
         deletes = [r for r in session.requests if isinstance(r, DeleteMessage)]
         photo = [r for r in session.requests if isinstance(r, SendPhoto)][0]
         final = sent_msgs[-1]
-        assert photo.caption == "👇 Ответ — ниже"
+        assert photo.caption is None
         assert (
             session.requests.index(dismiss)
             < session.requests.index(deletes[0])
@@ -1091,7 +1091,7 @@ async def test_long_ai_answer_is_not_cut(registry, dispatcher):
         await feed(msg("разбери BTC максимально подробно"))
         assert "до 850 символов" not in hub.system and "жёсткого лимита длины нет" in hub.system
         photo = [r for r in session.requests if isinstance(r, SendPhoto)][-1]
-        assert photo.caption == "👇 Ответ — ниже"  # в подпись не влез — картинка сверху, текст под ней
+        assert photo.caption is None  # в подпись не влез — картинка сверху, текст под ней
         texts_ = [r.text for r in session.requests if isinstance(r, (SendMessage, EditMessageText)) and r.text]
         joined = "\n".join(texts_)
         assert "Пункт 0:" in joined and "Пункт 29:" in joined  # ответ целиком, без обрезки
