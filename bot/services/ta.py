@@ -209,6 +209,10 @@ class Frame:
     atr: float | None = None
     hist: list[float] = field(default_factory=list)  # гистограмма MACD
     vol_ratio: float | None = None  # объём последней закрытой свечи к средней за 20
+    rsi_values: list[float | None] = field(default_factory=list)
+    ema20_values: list[float | None] = field(default_factory=list)
+    ema50_values: list[float | None] = field(default_factory=list)
+    ema200_values: list[float | None] = field(default_factory=list)
 
     @property
     def close(self) -> float:
@@ -229,8 +233,20 @@ class Frame:
 
 def frame(name: str, cs: list[Candle]) -> Frame:
     closes = [c.close for c in cs]
-    f = Frame(name, cs, rsi=rsi(closes), atr=atr(cs), hist=macd(closes))
-    f.ema20, f.ema50, f.ema200 = (ema(closes, n)[-1] for n in (20, 50, 200))
+    rs = rsi_series(closes)
+    e20, e50, e200 = (ema(closes, n) for n in (20, 50, 200))
+    f = Frame(
+        name,
+        cs,
+        rsi=rs[-1] if rs else None,
+        atr=atr(cs),
+        hist=macd(closes),
+        rsi_values=rs,
+        ema20_values=e20,
+        ema50_values=e50,
+        ema200_values=e200,
+    )
+    f.ema20, f.ema50, f.ema200 = e20[-1] if e20 else None, e50[-1] if e50 else None, e200[-1] if e200 else None
     if len(cs) >= 22:
         avg = statistics.mean(c.volume for c in cs[-22:-2])
         f.vol_ratio = cs[-2].volume / avg if avg else None
@@ -733,4 +749,31 @@ def render_volatility(ta: TA, name: str, dvol: float | None = None) -> str:
     if dvol:
         month = dvol / math.sqrt(12)
         lines.append(f"Опционы (DVOL {dvol:.0f}) закладывают ход около ±{month:.0f}% за месяц.")
+    return "\n".join(lines)
+
+
+def chart_caption(ta: TA, name: str, *, show_setup: bool = False) -> str:
+    """Короткая подпись к свечному графику (помещается в лимит Telegram)."""
+    direction, _ = ta.trend()
+    icon, word = {1: ("🟢", "восходящий"), -1: ("🔴", "нисходящий"), 0: ("🟡", "боковик")}[direction]
+    b, h = ta.base, ta.higher
+    osc = [f"RSI {b.name} <b>{_rsi_word(b.rsi)}</b>"]
+    if h is not None and h.rsi is not None:
+        osc.append(f"{h.name} {_rsi_word(h.rsi)}")
+    lines = [
+        f"📈 <b>График · {esc(name)} · {b.name}</b> — {fmt_price(ta.price)}",
+        f"Тренд: {icon} <b>{word}</b> · " + " · ".join(osc),
+    ]
+    if res := _levels_line(ta.resists, ta.price):
+        lines.append("Сопротивления: " + res)
+    if sup := _levels_line(ta.supports, ta.price):
+        lines.append("Поддержки: " + sup)
+    if show_setup:
+        s = setup(ta)
+        side = "🟢 лонг" if s.side == "long" else "🔴 шорт"
+        tps = " / ".join(fmt_price(p) for p, _ in s.takes)
+        lines.append(f"🎯 <b>Сетап ({side}):</b> вход {fmt_price(s.entry)} · SL {fmt_price(s.stop)} · TP {tps}")
+        if s.warning:
+            lines.append(s.warning)
+    lines.append("<i>Binance / Bybit · кеш 5 мин · не финсовет</i>")
     return "\n".join(lines)

@@ -16,6 +16,7 @@ from aiogram.methods import (
     AnswerCallbackQuery,
     DeleteMessage,
     EditMessageCaption,
+    EditMessageMedia,
     EditMessageText,
     GetFile,
     GetMe,
@@ -93,6 +94,15 @@ class FakeSession(BaseSession):
                 date=datetime.now(),
                 chat=Chat(id=method.chat_id or UID, type="private"),
                 caption=method.caption,
+                reply_markup=method.reply_markup,
+            ).as_(bot)
+        if isinstance(method, EditMessageMedia):
+            chat_id = method.chat_id or UID
+            return Message(
+                message_id=method.message_id,
+                date=datetime.now(),
+                chat=Chat(id=chat_id, type="private" if chat_id > 0 else "supergroup"),
+                caption=method.media.caption,
                 reply_markup=method.reply_markup,
             ).as_(bot)
         if isinstance(method, SendPhoto):

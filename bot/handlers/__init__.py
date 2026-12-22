@@ -1,6 +1,6 @@
 from aiogram import Router
 
-from bot.handlers import analyze, channels, chart, group_guard, menu, models, screener, skills, watches
+from bot.handlers import analyze, channels, chart, group_guard, menu, models, screener, skills, ta_chart, watches
 
 
 def build_router() -> Router:
@@ -15,6 +15,7 @@ def build_router() -> Router:
         skills.router,
         watches.router,
         screener.router,
+        ta_chart.router,  # /chart и кнопки переключения таймфрейма свечного графика
         chart.router,  # скриншоты — до свободного текста: подпись к фото иначе ушла бы в разбор
         analyze.router,
     )

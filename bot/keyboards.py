@@ -5,7 +5,7 @@ from __future__ import annotations
 from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from bot.callbacks import CANCEL, Ask, Nav, ReportCb, ScreenCb, SkillCb, WatchCb
+from bot.callbacks import CANCEL, Ask, ChartCb, Nav, ReportCb, ScreenCb, SkillCb, WatchCb
 from bot.db import Skill, Watch
 
 PRIMARY = "primary"
@@ -213,6 +213,7 @@ def report(
         else:
             b.button(text=f"🔔 Следить за {symbol}", callback_data=WatchCb(action="new", symbol=symbol))
             b.button(text=f"📰 Новости {symbol}", callback_data=WatchCb(action="news", symbol=symbol))
+            b.button(text="📈 График", callback_data=ChartCb(action="show", symbol=symbol))
     b.button(text="🔄 Обновить", callback_data=ReportCb(action="refresh"))
     if details:
         b.button(text="📋 Подробно", callback_data=ReportCb(action="details"))
@@ -220,6 +221,25 @@ def report(
         b.button(text="📊 Источники", callback_data=ReportCb(action="sources"))
     b.button(text="✱ Меню", callback_data=Nav(to="menu"))
     b.adjust(2)
+    return b.as_markup()
+
+
+def candles_chart(symbol: str, tf: str, *, show_setup: bool = False) -> InlineKeyboardMarkup:
+    """Клавиатура под свечным графиком: переключение 1ч/4ч/1д, сетап и обновление."""
+    sym = symbol.upper()
+    setup_flag = 1 if show_setup else 0
+    b = InlineKeyboardBuilder()
+    for code, label in (("1h", "1ч"), ("4h", "4ч"), ("1d", "1д")):
+        kw = {"style": PRIMARY} if code == tf else {}
+        b.button(text=label, callback_data=ChartCb(action="tf", symbol=sym, tf=code, setup=setup_flag), **kw)
+    b.button(
+        text="🎯 Сетап: вкл" if show_setup else "🎯 Сетап: выкл",
+        callback_data=ChartCb(action="tf", symbol=sym, tf=tf, setup=0 if show_setup else 1),
+    )
+    b.button(text="🔄 Обновить", callback_data=ChartCb(action="tf", symbol=sym, tf=tf, setup=setup_flag))
+    b.button(text=f"✱ Разбор {sym}", callback_data=Ask(symbol=sym))
+    b.button(text="✱ Меню", callback_data=Nav(to="menu"))
+    b.adjust(3, 2, 2)
     return b.as_markup()
 
 

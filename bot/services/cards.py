@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from bot.formatting import ago, fmt_big, fmt_pct, fmt_price, plural, short_addr
+from bot.render.candles import CandlesCard, LevelLine
 from bot.render.cards import AssetCard, CompareCard, MarketCard, Row, Tile
+from bot.services import ta as tech
 from bot.services.report import merge_security
 from bot.sources.collector import Snapshot
 
@@ -234,3 +236,60 @@ def build_card(kind: str, snaps: list[Snapshot], g: Snapshot | None):
     if s.asset and s.asset.contract:
         return contract_card(s)
     return asset_card(s, g)
+
+
+def candles_card(
+    ta_data: tech.TA, symbol: str | None = None, *, show_setup: bool = False, limit: int = 100
+) -> CandlesCard | None:
+    """Готовит данные для свечного графика (последние limit свечей + EMA, RSI, уровни, опционально сетап)."""
+    b = ta_data.base
+    cs = b.cs[-limit:]
+    if len(cs) < 2:
+        return None
+    n = len(cs)
+    levels: list[LevelLine] = []
+    near_res = [lv for lv in ta_data.resists if abs(lv.price / ta_data.price - 1) <= 0.25][:3]
+    near_sup = [lv for lv in ta_data.supports if abs(lv.price / ta_data.price - 1) <= 0.25][:3]
+
+    setup_label = ""
+    setup_prices: list[float] = []
+    if show_setup:
+        s = tech.setup(ta_data)
+        setup_label = "Сетап: лонг" if s.side == "long" else "Сетап: шорт"
+        levels.append(LevelLine(s.entry, "Вход", "entry"))
+        levels.append(LevelLine(s.stop, "SL", "stop"))
+        setup_prices.extend((s.entry, s.stop))
+        for i, (tp, _) in enumerate(s.takes, 1):
+            levels.append(LevelLine(tp, f"TP{i}", "tp"))
+            setup_prices.append(tp)
+
+    def dup_setup(price: float) -> bool:
+        return any(abs(price - sp) / max(sp, 1e-12) < 0.002 for sp in setup_prices)
+
+    for lv in near_res:
+        if not dup_setup(lv.price):
+            levels.append(LevelLine(lv.price, "R", "res"))
+    for lv in near_sup:
+        if not dup_setup(lv.price):
+            levels.append(LevelLine(lv.price, "S", "sup"))
+
+    first_open = cs[0].open
+    change_pct = (cs[-1].close / first_open - 1) * 100 if first_open else None
+    return CandlesCard(
+        symbol=(symbol or ta_data.symbol).upper(),
+        timeframe=b.name,
+        times=[c.t for c in cs],
+        opens=[c.open for c in cs],
+        highs=[c.high for c in cs],
+        lows=[c.low for c in cs],
+        closes=[c.close for c in cs],
+        volumes=[c.volume for c in cs],
+        price=fmt_price(ta_data.price),
+        change_pct=change_pct,
+        ema20=b.ema20_values[-n:] if len(b.ema20_values) >= n else [],
+        ema50=b.ema50_values[-n:] if len(b.ema50_values) >= n else [],
+        ema200=b.ema200_values[-n:] if len(b.ema200_values) >= n else [],
+        rsi=b.rsi_values[-n:] if len(b.rsi_values) >= n else [],
+        levels=levels,
+        setup_label=setup_label,
+    )
