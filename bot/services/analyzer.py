@@ -12,6 +12,8 @@ from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from bot.ai import ModelRef
+from bot.cache import Cache
 from bot.db import Skill
 from bot.formatting import esc, short_addr
 from bot.query_parser import ParsedQuery
@@ -143,11 +145,13 @@ class Analyzer:
         deadline: float = 15.0,
         health: Health | None = None,
         ai_cache_seconds: float = 0,
+        cache: Cache | None = None,
     ) -> None:
         self.health = health  # «медкарта» источников: сломанные на паузе не ждём
         # тот же вопрос за последние минуты — ответ ИИ берём готовым (AI_CACHE_SECONDS, 0 — выкл.)
         self.ai_ttl = ai_cache_seconds
         self._ai_cache: OrderedDict[str, tuple[float, list[swarm.AgentResult], str | None]] = OrderedDict()
+        self.cache = cache
         self.http = http
         self.registry = registry
         self.llm = llm
@@ -482,22 +486,76 @@ class Analyzer:
         ]
         return hashlib.sha256(json.dumps(raw, ensure_ascii=False, default=str).encode()).hexdigest()
 
-    def _ai_get(self, key: str | None) -> tuple[list[swarm.AgentResult], str | None] | None:
-        if key is None or (hit := self._ai_cache.get(key)) is None:
-            return None
-        expires, agents, text = hit
-        if expires < time.monotonic():
-            self._ai_cache.pop(key, None)
-            return None
-        return agents, text
+    @staticmethod
+    def _pack_agent(a: swarm.AgentResult) -> dict:
+        return {
+            "role": a.role.key,
+            "model": a.model.spec if a.model else None,
+            "ok": a.ok,
+            "signal": a.signal,
+            "confidence": a.confidence,
+            "headline": a.headline,
+            "points": a.points,
+            "watch": a.watch,
+            "error": a.error,
+            "elapsed": a.elapsed,
+        }
 
-    def _ai_put(self, key: str | None, agents: list[swarm.AgentResult], text: str | None, keep: int = 300) -> None:
+    @staticmethod
+    def _unpack_agents(rows: list[dict]) -> list[swarm.AgentResult]:
+        by_key = {r.key: r for r in swarm.ROLES}
+        out: list[swarm.AgentResult] = []
+        for row in rows:
+            role = by_key.get(str(row.get("role", "")))
+            if role is None:
+                continue
+            model_spec = row.get("model")
+            out.append(
+                swarm.AgentResult(
+                    role=role,
+                    model=ModelRef.parse(model_spec) if model_spec else None,
+                    ok=bool(row.get("ok")),
+                    signal=str(row.get("signal", "neutral")),
+                    confidence=int(row.get("confidence", 0)),
+                    headline=str(row.get("headline", "")),
+                    points=list(row.get("points") or []),
+                    watch=str(row.get("watch", "")),
+                    error=str(row.get("error", "")),
+                    elapsed=float(row.get("elapsed", 0.0)),
+                )
+            )
+        return out
+
+    async def _ai_get(self, key: str | None) -> tuple[list[swarm.AgentResult], str | None] | None:
+        if key is None:
+            return None
+        if (hit := self._ai_cache.get(key)) is not None:
+            expires, agents, text = hit
+            if expires >= time.monotonic():
+                return agents, text
+            self._ai_cache.pop(key, None)
+        if self.cache is not None and self.cache.enabled:
+            found, payload = await self.cache.get_json(f"tg:ai:{key}")
+            if found and isinstance(payload, dict):
+                agents = self._unpack_agents(payload.get("agents") or [])
+                text = payload.get("text")
+                self._ai_cache[key] = (time.monotonic() + self.ai_ttl, agents, text)
+                self._ai_cache.move_to_end(key)
+                return agents, text
+        return None
+
+    async def _ai_put(
+        self, key: str | None, agents: list[swarm.AgentResult], text: str | None, keep: int = 300
+    ) -> None:
         if key is None:
             return
         self._ai_cache[key] = (time.monotonic() + self.ai_ttl, agents, text)
         self._ai_cache.move_to_end(key)
         while len(self._ai_cache) > keep:
             self._ai_cache.popitem(last=False)
+        if self.cache is not None and self.cache.enabled:
+            payload = {"agents": [self._pack_agent(a) for a in agents], "text": text}
+            await self.cache.set_json(f"tg:ai:{key}", payload, self.ai_ttl)
 
     @staticmethod
     async def _replay(text: str, on_text, steps: int = 12, delay: float = 0.08) -> None:
@@ -528,7 +586,7 @@ class Analyzer:
         blocks: list[str] = []
         agents: list[swarm.AgentResult] = []
         key = self._ai_key(q, snaps, skills, use_swarm) if (self.llm.enabled or use_swarm) else None
-        hit = self._ai_get(key)
+        hit = await self._ai_get(key)
         if hit is not None:
             agents = hit[0]
             log.info("ai cache hit for %r", q.raw[:60])
@@ -590,13 +648,13 @@ class Analyzer:
                     log.exception("LLM verdict failed")
                     text = None
                 if text:  # неудачный ответ не кэшируем — следующий вопрос попробует снова
-                    self._ai_put(key, agents, text)
+                    await self._ai_put(key, agents, text)
             if text:
                 ai_html = to_html(text)
                 blocks.append(f"{title}\n{ai_html}")
                 return "\n\n".join(blocks), True, agents, ai_html
         elif hit is None and agents:  # ИИ-итога нет, но агенты ответили — их тоже не зовём повторно
-            self._ai_put(key, agents, None)
+            await self._ai_put(key, agents, None)
         if snaps:
             await progress.step("✍️", "Пишу ответ")
             bullets = "\n".join(f"• {esc(b)}" for b in report.rule_verdict(snaps, g))

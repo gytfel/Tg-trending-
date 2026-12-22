@@ -5,6 +5,7 @@ BTC, к Binance уйдёт один запрос)."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -13,6 +14,8 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import aiohttp
+
+from bot.cache import Cache
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +45,7 @@ class Http:
         limit: int = 64,
         user_agent: str = DEFAULT_UA,
         max_cache_items: int = 4000,
+        cache: Cache | None = None,
     ) -> None:
         self._timeout = timeout
         self._limit = limit
@@ -50,6 +54,7 @@ class Http:
         self._cache: OrderedDict[str, tuple[float, Any]] = OrderedDict()
         self._inflight: dict[str, asyncio.Task[Any]] = {}
         self._max_items = max_cache_items
+        self._shared = cache
 
     # -- сессия ---------------------------------------------------------------
 
@@ -103,11 +108,19 @@ class Http:
             return value
         task = self._inflight.get(key)
         if task is None:
+            shared_key = f"tg:http:{hashlib.sha256(key.encode()).hexdigest()}"
 
             async def runner() -> Any:
                 try:
+                    if ttl > 0 and self._shared is not None and self._shared.enabled:
+                        hit, cached = await self._shared.get_json(shared_key)
+                        if hit:
+                            self._cache_put(key, ttl, cached)
+                            return cached
                     result = await factory()
                     self._cache_put(key, ttl, result)
+                    if ttl > 0 and self._shared is not None and self._shared.enabled:
+                        await self._shared.set_json(shared_key, result, ttl)
                     return result
                 finally:
                     self._inflight.pop(key, None)
