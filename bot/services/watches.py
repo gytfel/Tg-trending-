@@ -281,7 +281,8 @@ class Watcher:
     async def _fire(
         self, w: Watch, val: float, display: str, *, ask_symbol: str | None = None, btn_label: str | None = None
     ) -> int:
-        await self.db.mark_triggered(w.id, val)
+        if not await self.db.mark_triggered(w.id, val):
+            return 0
         await self._notify(w, display, ask_symbol=ask_symbol or w.symbol, btn_label=btn_label)
         return 1
 

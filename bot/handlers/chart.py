@@ -86,11 +86,14 @@ async def chart_screenshot(message: Message, bot: Bot, svc: Services) -> None:
         await message.answer(texts.quota_empty(quota.limit), reply_markup=keyboards.back())
         return
 
-    svc.busy.add(user_id)
+    lock_token = await svc.acquire_busy(user_id)
+    if lock_token is None:
+        await message.answer(texts.BUSY)
+        return
     try:
         await _answer(message, bot, svc, file, media, caption)
     finally:
-        svc.busy.discard(user_id)
+        await svc.release_busy(user_id, lock_token)
 
 
 async def _answer(message: Message, bot: Bot, svc: Services, file, media: str, caption: str) -> None:
