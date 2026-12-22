@@ -248,9 +248,18 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
     try:
         # «✱ Думаю…» — живое сообщение с ходом обработки; потом оно превратится в отчёт
         in_group = chat_msg.chat.type != ChatType.PRIVATE
+        card_style = svc.settings.report_style.strip().lower() == "card"
         draft = None
-        if not in_group and svc.settings.stream_answers and svc.settings.stream_drafts and drafts_available():
-            # в личке — черновик Telegram: клиент плавно анимирует каждое обновление, как в ИИ-чатах
+        if (
+            not in_group
+            and not card_style
+            and svc.settings.stream_answers
+            and svc.settings.stream_drafts
+            and drafts_available()
+        ):
+            # в личке (текстовый режим) — черновик Telegram: клиент плавно анимирует каждое обновление.
+            # В режиме карточек черновик не используем: при длинном ответе Telegram оставляет
+            # текст на месте черновика выше фото с подписью «👇 Ответ — ниже».
             draft = draft_for(chat_msg.bot, chat_msg)
         # в группах у Telegram лимит ~20 сообщений в минуту — обновляем «Думаю…» реже
         interval = 1.0 if draft else (3.0 if in_group else 1.5)
@@ -262,7 +271,7 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
             live = LiveAnswer(
                 chat_msg,
                 thinking,
-                card_style=svc.settings.report_style.strip().lower() == "card",
+                card_style=card_style,
                 brand=lambda: _brand(chat_msg, svc),
                 reply=reply,
                 interval=(
