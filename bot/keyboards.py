@@ -183,23 +183,36 @@ def watch_saved() -> InlineKeyboardMarkup:
     return b.as_markup()
 
 
-def watch_triggered(symbol: str) -> InlineKeyboardMarkup:
+def watch_triggered(symbol: str, *, label: str | None = None) -> InlineKeyboardMarkup:
+    btn = "✱ Обзор рынка" if symbol == "что на рынке?" else f"✱ Разобрать {label or symbol}"
     b = InlineKeyboardBuilder()
-    b.button(text=f"✱ Разобрать {symbol}", callback_data=Ask(symbol=symbol), style=PRIMARY)
+    b.button(text=btn, callback_data=Ask(symbol=symbol), style=PRIMARY)
     b.button(text="🔔 Слежки", callback_data=Nav(to="watches"))
     b.adjust(2)
     return b.as_markup()
 
 
-def report(symbol: str | None, details: bool = False, *, sources: bool = False) -> InlineKeyboardMarkup:
+def report(
+    symbol: str | None,
+    details: bool = False,
+    *,
+    sources: bool = False,
+    contract: bool = False,
+    watch_label: str | None = None,
+) -> InlineKeyboardMarkup:
     """details=True — под карточкой: построчный отчёт открывается кнопкой «📋 Подробно».
 
     sources=True — кнопка «📊 Источники» (кто ответил): только админу в личке.
     """
     b = InlineKeyboardBuilder()
     if symbol:
-        b.button(text=f"🔔 Следить за {symbol}", callback_data=WatchCb(action="new", symbol=symbol))
-        b.button(text=f"📰 Новости {symbol}", callback_data=WatchCb(action="news", symbol=symbol))
+        if contract:
+            b.button(
+                text=f"🔔 Следить за {watch_label or 'токеном'}", callback_data=WatchCb(action="new", symbol=symbol)
+            )
+        else:
+            b.button(text=f"🔔 Следить за {symbol}", callback_data=WatchCb(action="new", symbol=symbol))
+            b.button(text=f"📰 Новости {symbol}", callback_data=WatchCb(action="news", symbol=symbol))
     b.button(text="🔄 Обновить", callback_data=ReportCb(action="refresh"))
     if details:
         b.button(text="📋 Подробно", callback_data=ReportCb(action="details"))

@@ -124,10 +124,15 @@ def asset_section(snap: Snapshot) -> str:
     if any(defi):
         lines.append("🧱 " + _join(defi))
 
-    chain_keys = ("btc_fee", "btc_hashrate", "eth_gas", "sol_tps", "mvrv", "active_addresses")
+    chain_keys = ("btc_fee", "btc_hashrate", "eth_gas", "eth_burn_24h", "sol_tps", "mvrv", "active_addresses")
     onchain = [f"{esc(m_.label)} {_metric_text(m_)}" for k in chain_keys if (m_ := snap.metric(k))]
     if onchain:
         lines.append("⛓ " + _join(onchain[:3]))
+
+    if m_ := snap.metric(f"etf_flow_{(a.symbol or '').lower()}"):
+        lines.append(f"🏦 {esc(m_.label)}: {_metric_text(m_)}" + (f" ({esc(m_.note)})" if m_.note else ""))
+    if m_ := snap.metric("crypto_events"):
+        lines.append(f"🗓 {esc(m_.label)}: {esc(m_.value)}")
 
     social = social_line(snap)
     if social:
@@ -289,6 +294,16 @@ def overview_section(g: Snapshot) -> str:
     for key in ("cg_trending", "dex_trending", "binance_gainers", "dex_boosted"):
         if m := g.metric(key):
             lines.append(f"🔥 {esc(m.label)}: {esc(m.value)}")
+    flows = []
+    for key, label in (("etf_flow_btc", "ETF BTC"), ("etf_flow_eth", "ETF ETH"), ("tga_balance", "TGA США")):
+        if m := g.metric(key):
+            flows.append(f"{label} {_metric_text(m)} {fmt_change(m.change)}".strip())
+    if flows:
+        lines.append("🏦 " + _join(flows))
+    if m := g.metric("macro_calendar"):
+        lines.append(f"🗓 {esc(m.label)}: {esc(m.value)}")
+    if m := g.metric("polymarket"):
+        lines.append(f"🔮 {esc(m.label)}: {esc(m.value)}")
     for key in ("usdrub", "us10y", "vix"):
         if m := g.metric(key):
             lines.append(
