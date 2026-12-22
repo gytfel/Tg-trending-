@@ -45,6 +45,11 @@ TEST_TIMEOUT = 45
 
 _TABS = (("lead", "🧠 Главный"), ("swarm", "🐝 Рой"), ("vision", "📷 Графики"))
 _POLICY_BTN = {"balanced": "⚖️ Баланс", "economy": "💸 Эконом", "quality": "🏆 Качество"}
+_POLICY_HINT = {
+    "balanced": "сильные модели на анализ и графики, быстрые не-мелкие на простые вопросы",
+    "economy": "приоритет бесплатным моделям (:free, Ollama, Groq)",
+    "quality": "сильные модели даже на простые вопросы, максимум на анализ и графики",
+}
 _SWARM_MODE_LABEL = {"auto": "auto (сложные)", "always": "always (всегда)", "single": "single (выкл.)"}
 
 
@@ -82,6 +87,8 @@ async def render(svc: Services, user_id: int, tab: str = "lead") -> tuple[str, I
         if auto and routing is not None:
             policy = POLICY_LABELS.get(routing.policy, routing.policy)
             lines.append(f"Режим: <b>⚡ автовыбор ({esc(policy)})</b> — {state}")
+            if hint := _POLICY_HINT.get(routing.policy):
+                lines.append(f"<i>{esc(hint)}</i>")
             lines.append(
                 f"Запасная модель: <code>{esc(current(svc))}</code>"
                 + (" · выбрана здесь" if saved_lead else " · из .env (LLM_MODEL)")
