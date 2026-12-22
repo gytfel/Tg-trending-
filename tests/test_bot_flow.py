@@ -1690,3 +1690,51 @@ async def test_models_auto_tabs_policies_and_health(registry, dispatcher):
         assert health.paused() == {}
     finally:
         await svc.db.close()
+
+
+async def test_contract_and_metric_watches_flow(registry, dispatcher):
+    from bot.formatting import short_addr
+
+    contract = "0x6982508145454Ce325dDbE47a25d4ec3d2311933"
+    session, feed, svc = await make_env(registry, dispatcher, report_style="text")
+    svc.registry.add(registry.get("dexscreener"))
+    svc.http.add(
+        f"api.dexscreener.com/latest/dex/tokens/{contract}",
+        {
+            "pairs": [
+                {
+                    "chainId": "ethereum",
+                    "dexId": "uniswap",
+                    "pairAddress": "0xpool",
+                    "baseToken": {"address": contract.lower(), "symbol": "PEPE", "name": "Pepe"},
+                    "priceUsd": "0.002",
+                    "liquidity": {"usd": 200_000},
+                    "volume": {"h24": 1_000_000},
+                }
+            ]
+        },
+    )
+    try:
+        await feed(msg(contract))
+        assert "🔔 Следить за PEPE" in session.buttons()
+        assert "📰 Новости PEPE" not in session.buttons()
+
+        await feed(cb(session.button_data("🔔 Следить за PEPE")))
+        assert f"<code>{short_addr(contract)}</code>" in session.last().text
+        assert "ликвидность $200.0K" in session.last().text
+
+        await feed(msg("ликв < 50k"))
+        assert "ликвидность ниже $50.0K" in session.last().text
+
+        await feed(cb("nav:watches"))
+        await feed(cb(session.button_data("+ Новая слежка")))
+        await feed(msg("F&G < 25"))
+        assert "Fear &amp; Greed ниже 25" in session.last().text
+
+        watches = await svc.db.list_watches(UID)
+        assert [(w.symbol, w.kind, w.target) for w in watches] == [
+            (contract, "liq_below", 50000.0),
+            ("FNG", "fg_below", 25.0),
+        ]
+    finally:
+        await svc.db.close()
