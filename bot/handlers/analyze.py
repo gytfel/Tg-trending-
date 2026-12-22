@@ -19,7 +19,7 @@ from aiogram.utils.chat_action import ChatActionSender
 from bot import keyboards, texts
 from bot.callbacks import Ask, Nav, ReportCb
 from bot.formatting import esc, split_message
-from bot.handlers import streaming
+from bot.handlers import streaming, ta_chart
 from bot.handlers.common import now_in, safe_edit, show
 from bot.handlers.draft import Draft, DraftUnavailable, draft_for, drafts_available
 from bot.handlers.live import BELOW, LiveAnswer, send_card
@@ -211,6 +211,10 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
     if parsed.is_empty and not parsed.skills and (screen := screener.detect(text)):
         # «где самый высокий фандинг», «что растёт» — списком по рынку, запас не тратим
         await send_screen(chat_msg, screen, svc, reply=reply, user_id=user_id)
+        return
+    if (chart_req := ta_chart.detect_request(text, parsed)) is not None:
+        # «график BTC 1ч», «свечи ETH» — свечной график без расхода запаса и ИИ
+        await ta_chart.send_candles(chat_msg, chart_req[0], chart_req[1], svc, reply=reply)
         return
     if terms and glossary.bare(text, terms):  # «сквиз лонгов?» — тоже вопрос о термине
         await send_glossary(chat_msg, terms, svc, reply=reply)

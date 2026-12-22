@@ -322,6 +322,12 @@ class Analyzer:
         card = cards.build_card(kind, found, g)
         # «тейки 1ч», «теханализ дневка» — рабочий таймфрейм из вопроса, по умолчанию 4ч
         tas = await self._ta(found, ta.timeframe_from(q.raw)) if any(b.needs_ta for b in builtins) else {}
+        if kind == "asset" and len(found) == 1 and tas:
+            sym = (found[0].asset.symbol or "").upper() if found[0].asset else ""
+            builtin_keys = {b.key for b in builtins}
+            if sym in tas and (builtin_keys & {"тейки", "теханализ", "дивергенции", "волатильность"}):
+                if candle_card := cards.candles_card(tas[sym], sym, show_setup=("тейки" in builtin_keys)):
+                    card = candle_card
         inp = skills_builtin.SkillInput(kind, found, g, skill_text, tas)
         blocks = skills_builtin.run(builtins, inp)
         ai_skills = skills_builtin.for_ai(skills, builtins, blocks)
