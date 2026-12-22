@@ -9,12 +9,13 @@ CoinGlass, Tokenomist и Whale Alert — платные API (ключ в .env); 
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from datetime import UTC, datetime
 from typing import Any
 
-from bot.sources.base import Category, Ctx, Metric, NoData, Scope, first, num
+from bot.sources.base import Category, Ctx, Metric, NoData, Scope, first, num, only_symbols
 from bot.sources.providers.derivatives import PERP
 from bot.sources.registry import source
 
@@ -319,3 +320,48 @@ async def whale_alert(ctx: Ctx):
     if minted or burned:
         out.append(Metric("whale_mint", "Выпуск/сжигание за час", round(minted - burned), "USD"))
     return out
+
+
+# --- 📈 спотовые ETF (CoinGlass) ------------------------------------------------------------------------
+
+_ETF_COIN = {"BTC": "bitcoin", "ETH": "ethereum"}
+
+
+async def _cg_etf_one(ctx: Ctx, sym: str) -> Metric | None:
+    slug = _ETF_COIN.get(sym)
+    if not slug:
+        return None
+    d = await ctx.http.get_json(
+        f"{CG}/api/etf/{slug}/flow-history",
+        headers={"CG-API-KEY": ctx.key or "", "accept": "application/json"},
+        ttl=1800,
+    )
+    if isinstance(d, dict) and str(d.get("code", "0")) not in ("0", "200"):
+        raise ValueError(f"CoinGlass ETF: {d.get('msg') or d.get('code')}")
+    rows = rows_of(d)
+    for r in sorted(rows, key=lambda x: num(x.get("timestamp")) or 0, reverse=True):
+        flow = num(r.get("flow_usd"))
+        if flow is None:
+            continue
+        ts = to_time(r.get("timestamp"))
+        note = ts.strftime("%Y-%m-%d") if ts else None
+        return Metric(f"etf_flow_{sym.lower()}", f"Приток ETF {sym} (CoinGlass)", round(flow), "$", note=note)
+    return None
+
+
+@source(
+    "coinglass_etf",
+    "CoinGlass — потоки ETF",
+    category=Category.MACRO,
+    scope=Scope.ANY,
+    homepage="https://www.coinglass.com/bitcoin-etf",
+    key="COINGLASS_API_KEY",
+    when=lambda a: not a.contract and only_symbols("BTC", "ETH")(a),
+    note="суточные притоки/оттоки спотовых ETF BTC и ETH",
+)
+async def coinglass_etf(ctx: Ctx):
+    syms = [ctx.sym] if (ctx.asset and ctx.asset.symbol) else ["BTC", "ETH"]
+    items = [m for m in await asyncio.gather(*(_cg_etf_one(ctx, s) for s in syms)) if m is not None]
+    if not items:
+        raise NoData("нет данных ETF")
+    return items

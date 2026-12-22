@@ -120,8 +120,9 @@ SEND_TEXT = "Пришли, пожалуйста, текстом."
 def watches_screen(lines: list[str], limit: int) -> str:
     text = (
         "🔔 <b>Слежки</b>\n\n"
-        "Напишу, когда цена дойдёт до уровня или монета резко двинется.\n"
-        "<i>Например: BTC &gt; 120000 · ETH &lt; 3000 · SOL ±5%</i>\n\n"
+        "Напишу, когда цена монеты или DEX-токена дойдёт до уровня, просядет ликвидность "
+        "или сработает метрика (фандинг, OI, Fear &amp; Greed).\n"
+        "<i>Примеры: BTC &gt; 120000 · SOL ±5% · BTC фандинг &gt; 0.05% · ETH oi +15% · F&amp;G &lt; 25</i>\n\n"
         "📰 А ещё — о важных новостях по монете и о её листингах, 🆕 или обо всех листингах "
         "и делистингах Binance и Bybit."
     )
@@ -132,8 +133,11 @@ def watches_screen(lines: list[str], limit: int) -> str:
 
 
 WATCH_ASK = (
-    "🔔 Пришли условие: тикер и уровень цены или процент.\n\n"
-    "<i>Например: BTC &gt; 120000 · ETH &lt; 3000 · SOL ±5% · TON +10%</i>"
+    "🔔 Пришли условие: тикер / адрес контракта / метрику и порог.\n\n"
+    "<i>• Монета: <code>BTC &gt; 120000</code> · <code>ETH &lt; 3000</code> · <code>SOL ±5%</code>\n"
+    "• Контракт DEX: <code>0x… &gt; 0.001</code> · <code>0x… ликв &lt; 50k</code>\n"
+    "• Метрики: <code>BTC фандинг &gt; 0.05%</code> · <code>фандинг ±0.05%</code> · "
+    "<code>ETH oi +15%</code> · <code>F&amp;G &lt; 25</code></i>"
 )
 
 
@@ -141,20 +145,39 @@ def watch_ask_for(symbol: str, price: str | None) -> str:
     now = f" (сейчас {price})" if price else ""
     return (
         f"🔔 Слежка за <b>{esc(symbol)}</b>{now}.\n"
-        "Пришли уровень или процент:\n\n"
-        "<i>&gt; 120000 · &lt; 95000 · ±5% · +10%</i>"
+        "Пришли уровень, процент или условие по метрике:\n\n"
+        "<i>&gt; 120000 · &lt; 95000 · ±5% · фандинг &gt; 0.05% · oi +15%</i>"
+    )
+
+
+def watch_ask_contract(addr_short: str, price: str | None, liq: str | None) -> str:
+    now_parts = [f"цена {price}" if price else "", f"ликвидность {liq}" if liq else ""]
+    now = " (" + ", ".join(p for p in now_parts if p) + ")" if any(now_parts) else ""
+    return (
+        f"🔔 Слежка за токеном <code>{esc(addr_short)}</code>{now}.\n"
+        "Пришли порог цены или ликвидности пулов:\n\n"
+        "<i>&gt; 0.001 · &lt; 0.0005 · ±20% · ликв &lt; 50k</i>"
     )
 
 
 WATCH_BAD = (
     "Не понял условие 🤔 Примеры:\n"
-    "<code>BTC &gt; 120000</code> · <code>ETH &lt; 3000</code> · <code>SOL ±5%</code> · <code>TON +10%</code>"
+    "<code>BTC &gt; 120000</code> · <code>SOL ±5%</code> · <code>0x… ликв &lt; 50k</code> · "
+    "<code>BTC фандинг &gt; 0.05%</code> · <code>ETH oi +15%</code> · <code>F&amp;G &lt; 25</code>"
 )
 WATCH_LIMIT = "Достигнут лимит слежек. Удали ненужную, чтобы добавить новую."
 
 
 def watch_no_price(symbol: str) -> str:
     return f"Не нашёл цену {esc(symbol)} на биржах. Проверь тикер и пришли условие ещё раз."
+
+
+def watch_no_dex(addr_short: str) -> str:
+    return f"Не нашёл DEX-пулы токена <code>{esc(addr_short)}</code>. Проверь адрес и пришли условие ещё раз."
+
+
+def watch_no_metric(symbol: str, metric: str) -> str:
+    return f"Не нашёл данные ({esc(metric)}) для <b>{esc(symbol)}</b>. Проверь тикер и попробуй ещё раз."
 
 
 def watch_saved(desc: str, price: str) -> str:
@@ -243,7 +266,7 @@ HELP_SKILLS = (
     "⛓ Ончейн и DeFi — MVRV, активность сети, TVL, выручка\n"
     "📰 Новости и соцсети — 50+ лент, объявления бирж, Telegram-каналы, Reddit, StockTwits\n"
     "🐝 Рой агентов — 5 ИИ-специалистов на сложные вопросы: «подробно», сравнение, «стоит ли»\n"
-    "🔔 Слежки — напишу, когда цена дойдёт до уровня\n"
+    "🔔 Слежки — цена монет и DEX-контрактов, ликвидность, фандинг, OI, F&amp;G, новости и листинги\n"
     "🧠 Навыки — новости, перегрев, риск, арбитраж, коротко, скам-чек и твои правила"
 )
 
@@ -263,7 +286,7 @@ HELP_EXAMPLES = (
     "<code>новые токены на солане</code> — свежие пулы DEX со скам-чеком\n"
     "<code>разбери BTC навык перегрев</code>\n"
     "<code>SOL навык риск депозит 2000 риск 2%</code>\n"
-    "<code>BTC &gt; 120000</code> — в разделе 🔔 Слежки"
+    "<code>BTC &gt; 120000</code> · <code>0x… ликв &lt; 50k</code> · <code>BTC фандинг &gt; 0.05%</code> · <code>F&amp;G &lt; 25</code>"
 )
 
 

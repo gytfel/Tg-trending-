@@ -1,4 +1,4 @@
-"""🔔 Слежки: уведомления о цене, важных новостях по монете и листингах."""
+"""🔔 Слежки: уведомления о цене, DEX-контрактах/ликвидности, метриках, новостях и листингах."""
 
 from __future__ import annotations
 
@@ -13,10 +13,22 @@ from aiogram.types import CallbackQuery, Message
 
 from bot import keyboards, texts
 from bot.callbacks import Nav, WatchCb
-from bot.formatting import fmt_price
+from bot.formatting import fmt_big, fmt_pct, fmt_price, short_addr
 from bot.handlers.common import show
 from bot.services import Services
-from bot.services.watches import ALL_LISTINGS, describe, describe_watch, parse_watch
+from bot.services.watches import (
+    ALL_LISTINGS,
+    FG_KINDS,
+    FUNDING_KINDS,
+    LIQ_KINDS,
+    OI_KINDS,
+    WatchSpec,
+    describe,
+    describe_watch,
+    is_already_met,
+    parse_watch,
+)
+from bot.sources.base import is_contract
 from bot.states import WatchForm
 
 router = Router(name="watches")
@@ -43,6 +55,14 @@ def clean_symbol(raw: str | None) -> str | None:
     return sym if SYMBOL_RE.match(sym) else None
 
 
+def clean_target(raw: str | None) -> str | None:
+    """Тикер или адрес DEX-контракта (EVM/Solana/TON) из кнопки или deep link."""
+    val = (raw or "").strip()
+    if is_contract(val):
+        return val
+    return clean_symbol(val)
+
+
 async def ask_watch_condition(
     chat: Message, user_id: int, symbol: str | None, state: FSMContext, svc: Services
 ) -> bool:
@@ -52,7 +72,14 @@ async def ask_watch_condition(
         return False
     await state.set_state(WatchForm.condition)
     await state.update_data(watch_symbol=symbol)
-    if symbol:
+    if symbol and is_contract(symbol):
+        price, liq = await svc.prices.dex_info(symbol)
+        text = texts.watch_ask_contract(
+            short_addr(symbol),
+            fmt_price(price) if price else None,
+            fmt_big(liq) if liq else None,
+        )
+    elif symbol:
         price = await svc.prices.price(symbol)
         text = texts.watch_ask_for(symbol, fmt_price(price) if price else None)
     else:
@@ -68,7 +95,45 @@ async def watch_new(cb: CallbackQuery, callback_data: WatchCb, state: FSMContext
         return
     await cb.answer()
     if isinstance(cb.message, Message):
-        await ask_watch_condition(cb.message, cb.from_user.id, clean_symbol(callback_data.symbol), state, svc)
+        await ask_watch_condition(cb.message, cb.from_user.id, clean_target(callback_data.symbol), state, svc)
+
+
+async def _resolve_baseline(svc: Services, spec: WatchSpec) -> tuple[float | None, str, str | None]:
+    """Текущее значение для слежки: (базовое значение, строка «сейчас», текст ошибки)."""
+    if spec.kind in LIQ_KINDS:
+        _, liq = await svc.prices.dex_info(spec.symbol)
+        if liq is None:
+            return None, "", texts.watch_no_dex(short_addr(spec.symbol))
+        return liq, fmt_big(liq), None
+    if spec.kind in FUNDING_KINDS:
+        if spec.symbol == ALL_LISTINGS:
+            return None, "по ликвидным фьючерсам", None
+        val = (await svc.prices.all_funding()).get(spec.symbol)
+        if val is None:
+            val = await svc.prices.funding(spec.symbol)
+        if val is None:
+            return None, "", texts.watch_no_metric(spec.symbol, "фандинг")
+        return val, f"{fmt_pct(val, digits=4)}/8ч", None
+    if spec.kind in OI_KINDS:
+        oi = await svc.prices.open_interest(spec.symbol)
+        if oi is None:
+            return None, "", texts.watch_no_metric(spec.symbol, "открытый интерес")
+        return oi, fmt_big(oi), None
+    if spec.kind in FG_KINDS:
+        fg = await svc.prices.fear_greed()
+        if fg is None:
+            return None, "", texts.watch_no_metric("рынка", "Fear & Greed")
+        return float(fg), f"{fg} / 100", None
+
+    price = await svc.prices.price(spec.symbol)
+    if price is None:
+        err = (
+            texts.watch_no_dex(short_addr(spec.symbol))
+            if is_contract(spec.symbol)
+            else texts.watch_no_price(spec.symbol)
+        )
+        return None, "", err
+    return price, fmt_price(price), None
 
 
 @router.message(WatchForm.condition, F.text)
@@ -78,17 +143,17 @@ async def watch_condition(message: Message, state: FSMContext, svc: Services) ->
     if spec is None:
         await message.answer(texts.WATCH_BAD, reply_markup=keyboards.cancel())
         return
-    price = await svc.prices.price(spec.symbol)
-    if price is None:
-        await message.answer(texts.watch_no_price(spec.symbol), reply_markup=keyboards.cancel())
+    base, now_str, err = await _resolve_baseline(svc, spec)
+    if err is not None:
+        await message.answer(err, reply_markup=keyboards.cancel())
         return
-    desc = describe(spec.symbol, spec.kind, spec.target, price)
-    if (spec.kind == "above" and price >= spec.target) or (spec.kind == "below" and price <= spec.target):
+    desc = describe(spec.symbol, spec.kind, spec.target, base)
+    if base is not None and is_already_met(spec.kind, base, spec.target):
         await message.answer(texts.watch_already(desc), reply_markup=keyboards.cancel())
         return
-    await svc.db.add_watch(message.from_user.id, spec.symbol, spec.kind, spec.target, price)
+    await svc.db.add_watch(message.from_user.id, spec.symbol, spec.kind, spec.target, base)
     await state.clear()
-    await message.answer(texts.watch_saved(desc, fmt_price(price)), reply_markup=keyboards.watch_saved())
+    await message.answer(texts.watch_saved(desc, now_str), reply_markup=keyboards.watch_saved())
 
 
 @router.message(WatchForm.condition)

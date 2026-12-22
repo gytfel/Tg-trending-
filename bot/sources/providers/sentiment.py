@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from bot.sources.base import Category, Ctx, Metric, NoData, Scope, first, need, num
 from bot.sources.registry import planned, source
 
@@ -101,6 +103,65 @@ async def lunarcrush(ctx: Ctx):
     return out
 
 
+@source(
+    "polymarket",
+    "Polymarket",
+    category=Category.SENTIMENT,
+    scope=Scope.GLOBAL,
+    homepage="https://polymarket.com",
+    note="рынки предсказаний по крипте",
+)
+async def polymarket(ctx: Ctx):
+    events = await ctx.http.get_json(
+        "https://gamma-api.polymarket.com/events",
+        {"tag_slug": "crypto", "active": True, "closed": False, "limit": 8, "order": "volume24hr", "ascending": False},
+        ttl=600,
+    )
+    if not isinstance(events, list):
+        raise NoData("нет рынков")
+    summaries: list[str] = []
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        title = str(ev.get("title") or "").strip()
+        if not title:
+            continue
+        pick_label, pick_pct = None, None
+        for m in ev.get("markets") or []:
+            if not isinstance(m, dict):
+                continue
+            raw_prices = m.get("outcomePrices")
+            if isinstance(raw_prices, str):
+                try:
+                    raw_prices = json.loads(raw_prices)
+                except ValueError:
+                    continue
+            if not isinstance(raw_prices, list) or not raw_prices:
+                continue
+            p0 = num(raw_prices[0])
+            if p0 is None or not (0.02 <= p0 <= 0.98):
+                continue
+            raw_out = m.get("outcomes")
+            if isinstance(raw_out, str):
+                try:
+                    raw_out = json.loads(raw_out)
+                except ValueError:
+                    raw_out = None
+            out0 = str(raw_out[0]) if isinstance(raw_out, list) and raw_out else "Yes"
+            sub = str(m.get("groupItemTitle") or "").strip()
+            pick_label = f"{sub} {out0}".strip() if sub else out0
+            pick_pct = round(p0 * 100)
+            break
+        if pick_pct is not None and pick_label:
+            short = title if len(title) <= 46 else title[:43] + "…"
+            summaries.append(f"{short} ({pick_label} {pick_pct}%)")
+        if len(summaries) >= 2:
+            break
+    if not summaries:
+        raise NoData("нет активных исходов")
+    return Metric(key="polymarket", label="Polymarket (крипто)", value=" · ".join(summaries))
+
+
 # --- в каталоге, ещё не подключены ---------------------------------------------
 planned(
     "santiment",
@@ -112,7 +173,6 @@ planned(
 )
 planned("cfgi", "CFGI.io", Category.SENTIMENT, "https://cfgi.io", key="CFGI_API_KEY", note="страх/жадность по монетам")
 planned("augmento", "Augmento", Category.SENTIMENT, "https://www.augmento.ai", key="AUGMENTO_API_KEY")
-planned("polymarket", "Polymarket", Category.SENTIMENT, "https://polymarket.com", note="рынки предсказаний по крипте")
 planned("kalshi", "Kalshi", Category.SENTIMENT, "https://kalshi.com", note="рынки предсказаний")
 planned(
     "altseason",

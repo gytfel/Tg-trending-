@@ -43,11 +43,12 @@ def fmt_big(x: float | None, prefix: str = "$") -> str:
     """$2.07T · $48.2B · $312.4M · $12.3K"""
     if x is None:
         return "—"
+    sign = "-" if x < 0 else ""
     ax = abs(x)
     for div, suf in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
         if ax >= div:
-            return f"{prefix}{x / div:.2f}{suf}" if ax / div < 10 else f"{prefix}{x / div:.1f}{suf}"
-    return f"{prefix}{x:.0f}"
+            return f"{sign}{prefix}{ax / div:.2f}{suf}" if ax / div < 10 else f"{sign}{prefix}{ax / div:.1f}{suf}"
+    return f"{sign}{prefix}{ax:.0f}"
 
 
 def fmt_pct(x: float | None, signed: bool = True, digits: int = 2) -> str:

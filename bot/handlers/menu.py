@@ -81,7 +81,7 @@ async def cmd_start(message: Message, command: CommandObject, state: FSMContext,
         await skills.render_skills(message, svc)
     elif payload == "watches":
         await watches.render_watches(message, svc)
-    elif payload.startswith("watch_") and (symbol := watches.clean_symbol(payload.removeprefix("watch_"))):
+    elif payload.startswith("watch_") and (symbol := watches.clean_target(payload.removeprefix("watch_"))):
         await watches.ask_watch_condition(message, message.from_user.id, symbol, state, svc)
     elif payload == "profile":
         await profile(message, svc)

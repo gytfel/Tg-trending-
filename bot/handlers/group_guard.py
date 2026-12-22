@@ -18,7 +18,7 @@ from aiogram.types import CallbackQuery, Message
 
 from bot import keyboards, texts
 from bot.callbacks import Nav, SkillCb, WatchCb
-from bot.handlers.watches import clean_symbol
+from bot.handlers.watches import clean_target
 
 log = logging.getLogger(__name__)
 router = Router(name="group_guard")
@@ -50,7 +50,7 @@ async def personal_skills(cb: CallbackQuery, bot: Bot) -> None:
 
 @router.callback_query(WatchCb.filter())
 async def personal_watches(cb: CallbackQuery, callback_data: WatchCb, bot: Bot) -> None:
-    symbol = clean_symbol(callback_data.symbol) if callback_data.action == "new" else None
+    symbol = clean_target(callback_data.symbol) if callback_data.action == "new" else None
     await open_in_private(cb, bot, f"watch_{symbol}" if symbol else "watches")
 
 

@@ -293,7 +293,16 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
         await svc.db.log_query(user_id, sym)
     svc.remember(user_id, text, result)
 
-    watch_symbol = result.symbols[0] if result.kind == "asset" and result.symbols else None
+    contract_asset = (
+        result.snapshots[0].asset
+        if result.kind == "contract" and result.snapshots and result.snapshots[0].asset
+        else None
+    )
+    is_c = bool(contract_asset and contract_asset.contract)
+    watch_symbol = (
+        result.symbols[0] if result.kind == "asset" and result.symbols else (contract_asset.contract if is_c else None)
+    )
+    watch_label = contract_asset.symbol if is_c else None
     # «📊 Источники» (кто ответил) — служебная кнопка: только админу и только в личке
     admin = user_id in svc.settings.admins and chat_msg.chat.type == ChatType.PRIVATE
     group = chat_msg.chat.type != ChatType.PRIVATE
@@ -310,14 +319,21 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
             # ответ ИИ уже идёт в чат — дописываем целиком и вешаем кнопки
             details = live.mode == "caption" or live.draft_card
             sent = await live.finish(
-                result.caption, result.text, keyboards.report(watch_symbol, details=details, sources=admin)
+                result.caption,
+                result.text,
+                keyboards.report(watch_symbol, details=details, sources=admin, contract=is_c, watch_label=watch_label),
             )
         elif svc.settings.report_style.strip().lower() == "card" and result.card is not None:
-            kb = keyboards.report(watch_symbol, details=True, sources=admin)
+            kb = keyboards.report(watch_symbol, details=True, sources=admin, contract=is_c, watch_label=watch_label)
             sent = await _send_card(chat_msg, progress, result, kb, svc, reply, pace)
         if sent is None:  # текстовый отчёт: по настройке или если картинка не получилась
             sent = await _send_text(
-                chat_msg, progress, result.text, keyboards.report(watch_symbol, sources=admin), pace, reply=reply
+                chat_msg,
+                progress,
+                result.text,
+                keyboards.report(watch_symbol, sources=admin, contract=is_c, watch_label=watch_label),
+                pace,
+                reply=reply,
             )
     svc.remember_report(sent.chat.id, sent.message_id, text, result)
 
