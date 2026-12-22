@@ -27,7 +27,7 @@ from bot.handlers.screener import send_screen
 from bot.handlers.thinking import ThinkingMessage
 from bot.query_parser import parse_query
 from bot.render import Brand, render
-from bot.services import Services, dexscan, glossary, report, screener, skills_builtin, stocks
+from bot.services import Services, dexscan, glossary, screener, skills_builtin, stocks
 from bot.services.prose import CAPTION_LIMIT, visible_len
 
 log = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ async def ask_symbol(cb: CallbackQuery, callback_data: Ask, svc: Services) -> No
         await run_analysis(cb.message, cb.from_user.id, callback_data.symbol, svc)
 
 
-def report_of(cb: CallbackQuery, svc: Services):
+async def report_of(cb: CallbackQuery, svc: Services):
     """Запрос, к которому относится отчёт под кнопкой.
 
     В личке, если отчёт старый (бот перезапускался), берём последний запрос
@@ -59,15 +59,17 @@ def report_of(cb: CallbackQuery, svc: Services):
     """
     if not isinstance(cb.message, Message):
         return None
-    found = svc.report_for(cb.message.chat.id, cb.message.message_id)
-    if found is None and cb.message.chat.type == ChatType.PRIVATE:
-        found = svc.last.get(cb.from_user.id)
-    return found
+    return await svc.load_report(
+        cb.message.chat.id,
+        cb.message.message_id,
+        cb.from_user.id,
+        allow_user_fallback=(cb.message.chat.type == ChatType.PRIVATE),
+    )
 
 
 @router.callback_query(ReportCb.filter(F.action == "refresh"))
 async def refresh(cb: CallbackQuery, svc: Services) -> None:
-    last = report_of(cb, svc)
+    last = await report_of(cb, svc)
     if last is None or not isinstance(cb.message, Message):
         await cb.answer(texts.NO_LAST, show_alert=True)
         return
@@ -79,7 +81,7 @@ async def refresh(cb: CallbackQuery, svc: Services) -> None:
 @router.callback_query(ReportCb.filter(F.action == "details"))
 async def report_details(cb: CallbackQuery, svc: Services) -> None:
     """«📋 Подробно» под карточкой — построчный отчёт со всеми цифрами, роем и новостями."""
-    last = report_of(cb, svc)
+    last = await report_of(cb, svc)
     if last is None or not isinstance(cb.message, Message):
         await cb.answer(texts.NO_LAST, show_alert=True)
         return
@@ -94,13 +96,12 @@ async def report_sources(cb: CallbackQuery, svc: Services) -> None:
     if cb.from_user.id not in svc.settings.admins or not isinstance(cb.message, Message) or group_chat(cb.message):
         await cb.answer(texts.ADMIN_ONLY, show_alert=True)
         return
-    last = report_of(cb, svc)
+    last = await report_of(cb, svc)
     if last is None or not isinstance(cb.message, Message):
         await cb.answer(texts.NO_LAST, show_alert=True)
         return
     await cb.answer()
-    text = report.sources_breakdown(last.result.snapshots, last.result.background)
-    for part in split_message(text):
+    for part in split_message(last.sources_report()):
         await cb.message.answer(part)
 
 
@@ -235,7 +236,10 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
 
     used_skills = [s for s in skills if s.name in parsed.skills]
 
-    svc.busy.add(user_id)
+    lock_token = await svc.acquire_busy(user_id)
+    if lock_token is None:
+        await respond(texts.BUSY)
+        return
     thinking: ThinkingMessage | None = None
     try:
         # «✱ Думаю…» — живое сообщение с ходом обработки; потом оно превратится в отчёт
@@ -277,7 +281,7 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
             await _say(chat_msg, thinking.message, texts.ERROR, keyboards.back(), reply=reply)
         return
     finally:
-        svc.busy.discard(user_id)
+        await svc.release_busy(user_id, lock_token)
     progress = thinking.message
 
     if not result.found:
@@ -291,7 +295,7 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
     await svc.quota.spend(user_id)
     for sym in result.symbols:
         await svc.db.log_query(user_id, sym)
-    svc.remember(user_id, text, result)
+    await svc.save_last(user_id, text, result)
 
     contract_asset = (
         result.snapshots[0].asset
@@ -335,7 +339,7 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
                 pace,
                 reply=reply,
             )
-    svc.remember_report(sent.chat.id, sent.message_id, text, result)
+    await svc.save_report(sent.chat.id, sent.message_id, text, result)
 
 
 @dataclass(slots=True)

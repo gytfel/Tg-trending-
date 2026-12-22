@@ -62,3 +62,11 @@ def registry():
     from bot.sources.registry import load_providers
 
     return load_providers()
+
+
+@pytest.fixture(scope="session")
+def dispatcher():
+    from bot.app import build_dispatcher
+
+    # Роутеры модульные и подключаются один раз — как и в проде; сервисы передаются в feed_update.
+    return build_dispatcher(None)

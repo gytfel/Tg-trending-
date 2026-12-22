@@ -10,6 +10,7 @@ from aiogram.types import CallbackQuery, Message
 
 from bot import keyboards, texts
 from bot.callbacks import Nav, SkillCb
+from bot.db import DuplicateError
 from bot.handlers.common import show
 from bot.services import Services
 from bot.states import SkillForm
@@ -69,7 +70,7 @@ async def skill_body(message: Message, state: FSMContext, svc: Services) -> None
         return
     try:
         await svc.db.add_skill(message.from_user.id, name, body)
-    except sqlite3.IntegrityError:
+    except (sqlite3.IntegrityError, DuplicateError):
         await state.set_state(SkillForm.name)
         await message.answer(texts.SKILL_NAME_TAKEN, reply_markup=keyboards.cancel())
         return
