@@ -451,4 +451,8 @@ def render(card: Card, brand: Brand) -> bytes:
         return render_market(card, brand)
     if isinstance(card, CompareCard):
         return render_compare(card, brand)
-    return render_asset(card, brand)
+    if isinstance(card, AssetCard):
+        return render_asset(card, brand)
+    from bot.render.candles import render_candles
+
+    return render_candles(card, brand)

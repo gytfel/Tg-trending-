@@ -48,6 +48,7 @@ COMMANDS = [
     BotCommand(command="start", description="Главное меню"),
     BotCommand(command="ask", description="Спросить: /ask BTC (работает и в группах)"),
     BotCommand(command="screener", description="Скринер: фандинг, рост, падение, объёмы, листинги"),
+    BotCommand(command="chart", description="График свечей: /chart BTC 4ч"),
     BotCommand(command="help", description="Как пользоваться"),
     BotCommand(command="profile", description="Профиль и запас"),
     BotCommand(command="cancel", description="Отменить ввод"),

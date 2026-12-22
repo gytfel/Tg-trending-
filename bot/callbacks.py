@@ -30,6 +30,13 @@ class ReportCb(CallbackData, prefix="rp"):
     action: str  # refresh | sources | details
 
 
+class ChartCb(CallbackData, prefix="ch"):
+    action: str  # show | tf
+    symbol: str
+    tf: str = "4h"
+    setup: int = 0
+
+
 class ModelCb(CallbackData, prefix="mdl"):
     action: str  # use | env | auto | policy | tab | swarm_mode | clear_health | list
     role: str = "lead"  # lead | swarm | vision
