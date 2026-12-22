@@ -19,8 +19,8 @@ class Settings(BaseSettings):
     admin_ids: str = ""  # через запятую: безлимит и /sources с проверкой
     support_url: str = ""  # кнопка «💬 Поддержка» в помощи, например https://t.me/your_support
     rules_url: str = ""  # ссылка «Правила использования» в помощи
-    report_style: str = "card"  # card — картинка с цифрами + живой текст; text — построчный отчёт
-    timezone: str = "UTC"  # время на картинках, например Europe/Kyiv
+    report_style: str = "card"  # card — картинка + живой текст; text — построчный отчёт
+    timezone: str = "UTC"  # время на карточках, например Europe/Kyiv
     stream_answers: bool = True  # «печатать» ответ плавно, как ИИ-чаты
     stream_interval: float = 0.7  # секунд между кусками текста
     stream_drafts: bool = True  # в личке — черновик Telegram (sendMessageDraft): плавная анимация
