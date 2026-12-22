@@ -2,7 +2,7 @@
 
 > Файл сгенерирован командой `python -m bot.sources.probe --catalog docs/SOURCES.md`.
 
-Всего: **261** · ✅ подключено без ключа: **161** · 🔑 подключено, нужен ключ: **22** · 🛠 в планах: **78**
+Всего: **263** · ✅ подключено без ключа: **166** · 🔑 подключено, нужен ключ: **25** · 🛠 в планах: **72**
 
 
 ## 📊 Агрегаторы (26)
@@ -172,10 +172,10 @@
 | `mempool_space` | [mempool.space](https://mempool.space) | ✅ | тикер |  |
 | `solana_holders` | [Solana RPC — держатели](https://solana.com/docs/rpc) | ✅ | контракт |  |
 | `solana_tps` | [Solana RPC — TPS](https://solana.com/docs/rpc) | ✅ | тикер |  |
+| `ultrasound` | [ultrasound.money](https://ultrasound.money) | ✅ | тикер |  |
 | `etherscan` | [Etherscan](https://etherscan.io) | 🔑 `ETHERSCAN_API_KEY` | тикер |  |
 | `whale_alert` | [Whale Alert — киты](https://whale-alert.io) | 🔑 `WHALE_ALERT_API_KEY` | тикер | крупные переводы за последний час (от $500K) |
 | `bitinfocharts` | [BitInfoCharts](https://bitinfocharts.com) | 🛠 в планах | — | богатейшие адреса, парсинг HTML |
-| `ultrasound` | [ultrasound.money](https://ultrasound.money) | 🛠 в планах | — | эмиссия/сжигание ETH |
 | `alchemy` | [Alchemy](https://www.alchemy.com) | 🛠 в планах | — |  |
 | `arkham` | [Arkham Intelligence](https://intel.arkm.com) | 🛠 в планах | — | метки кошельков |
 | `artemis` | [Artemis](https://www.artemis.xyz) | 🛠 в планах | — | активность сетей |
@@ -208,11 +208,11 @@
 | id | Источник | Статус | Запросы | Примечание |
 |---|---|---|---|---|
 | `fear_greed` | [Alternative.me Fear & Greed](https://alternative.me/crypto/fear-and-greed-index/) | ✅ | рынок |  |
+| `polymarket` | [Polymarket](https://polymarket.com) | ✅ | рынок | рынки предсказаний по крипте |
 | `cmc_fear_greed` | [CoinMarketCap Fear & Greed](https://coinmarketcap.com/charts/fear-and-greed-index/) | 🔑 `CMC_API_KEY` | рынок |  |
 | `lunarcrush` | [LunarCrush](https://lunarcrush.com) | 🔑 `LUNARCRUSH_API_KEY` | тикер |  |
 | `altseason` | [Altcoin Season Index](https://www.blockchaincenter.net/altcoin-season-index/) | 🛠 в планах | — | парсинг |
 | `kalshi` | [Kalshi](https://kalshi.com) | 🛠 в планах | — | рынки предсказаний |
-| `polymarket` | [Polymarket](https://polymarket.com) | 🛠 в планах | — | рынки предсказаний по крипте |
 | `augmento` | [Augmento](https://www.augmento.ai) | 🛠 в планах | — |  |
 | `cfgi` | [CFGI.io](https://cfgi.io) | 🛠 в планах | — | страх/жадность по монетам |
 | `santiment` | [Santiment](https://santiment.net) | 🛠 в планах | — | social volume, weighted sentiment |
@@ -273,11 +273,13 @@
 | `thecoinrepublic` | [The Coin Republic](https://www.thecoinrepublic.com) | ✅ | любой | если лента закрыта или переехала — заголовки через Google News |
 | `thecryptobasic` | [The Crypto Basic](https://thecryptobasic.com) | ✅ | любой | если лента закрыта или переехала — заголовки через Google News |
 | `thedefiant` | [The Defiant](https://thedefiant.io) | ✅ | любой | если лента закрыта или переехала — заголовки через Google News |
+| `tree_of_alpha` | [Tree of Alpha](https://news.treeofalpha.com) | ✅ | любой | оперативный агрегатор новостей и постов |
 | `unchained` | [Unchained](https://unchainedcrypto.com) | ✅ | любой | если лента закрыта или переехала — заголовки через Google News |
 | `utoday` | [U.Today](https://u.today) | ✅ | любой | если лента закрыта или переехала — заголовки через Google News |
 | `watcherguru` | [Watcher.Guru](https://watcher.guru) | ✅ | любой | если лента закрыта или переехала — заголовки через Google News |
 | `wublockchain` | [Wu Blockchain](https://wublock.substack.com) | ✅ | любой | если лента закрыта или переехала — заголовки через Google News |
 | `zycrypto` | [ZyCrypto](https://zycrypto.com) | ✅ | любой | если лента закрыта или переехала — заголовки через Google News |
+| `coinmarketcal` | [CoinMarketCal](https://coinmarketcal.com) | 🔑 `COINMARKETCAL_API_KEY` | тикер | календарь криптособытий (листинги, апгрейды) |
 | `cryptocompare_news` | [CryptoCompare News](https://www.cryptocompare.com/news/) | 🔑 `CRYPTOCOMPARE_API_KEY` | любой | платная подписка CoinDesk Data |
 | `cryptopanic` | [CryptoPanic](https://cryptopanic.com) | 🔑 `CRYPTOPANIC_API_KEY` | любой |  |
 | `finnhub_news` | [Finnhub](https://finnhub.io) | 🔑 `FINNHUB_API_KEY` | любой |  |
@@ -286,9 +288,7 @@
 | `newsdata` | [NewsData.io](https://newsdata.io) | 🔑 `NEWSDATA_API_KEY` | любой |  |
 | `twitterapi_io` | [X через twitterapi.io](https://twitterapi.io) | 🔑 `TWITTERAPI_IO_KEY` | любой | сторонний сервис, оплата за объём; аккаунты — NEWS_X_ACCOUNTS |
 | `x_twitter` | [X (Twitter)](https://x.com) | 🔑 `X_BEARER_TOKEN` | любой | официальный API, новостные аккаунты — список в NEWS_X_ACCOUNTS |
-| `tree_of_alpha` | [Tree of Alpha](https://news.treeofalpha.com) | 🛠 в планах | — | быстрая лента, websocket |
 | `coindesk_data_news` | [CoinDesk Data News API](https://developers.coindesk.com) | 🛠 в планах | — |  |
-| `coinmarketcal` | [CoinMarketCal](https://coinmarketcal.com) | 🛠 в планах | — | календарь событий |
 | `messari_news` | [Messari News](https://messari.io/news) | 🛠 в планах | — |  |
 
 ## 💬 Соцсети (11)
@@ -307,16 +307,18 @@
 | `github` | [GitHub (активность разработки)](https://github.com) | 🛠 в планах | — |  |
 | `youtube` | [YouTube](https://www.youtube.com) | 🛠 в планах | — |  |
 
-## 🌍 Макро (9)
+## 🌍 Макро (11)
 
 | id | Источник | Статус | Запросы | Примечание |
 |---|---|---|---|---|
 | `cbr` | [ЦБ РФ](https://www.cbr-xml-daily.ru) | ✅ | рынок |  |
+| `ff_calendar` | [Экономический календарь (USD)](https://www.forexfactory.com/calendar) | ✅ | рынок | ближайшие важные события USD (CPI, FOMC, GDP) |
 | `frankfurter` | [Frankfurter (ECB)](https://frankfurter.dev) | ✅ | рынок |  |
+| `treasury` | [US Treasury FiscalData](https://fiscaldata.treasury.gov) | ✅ | рынок | ликвидность (TGA) |
 | `yahoo_finance` | [Yahoo Finance](https://finance.yahoo.com) | ✅ | рынок |  |
+| `coinglass_etf` | [CoinGlass — потоки ETF](https://www.coinglass.com/bitcoin-etf) | 🔑 `COINGLASS_API_KEY` | любой | суточные притоки/оттоки спотовых ETF BTC и ETH |
 | `fred` | [FRED (ФРС Сент-Луиса)](https://fred.stlouisfed.org) | 🔑 `FRED_API_KEY` | рынок |  |
+| `sosovalue` | [SoSoValue (ETF)](https://sosovalue.com) | 🔑 `SOSOVALUE_API_KEY` | любой | спотовые ETF в США (есть бесплатный лимит) |
 | `cme_fedwatch` | [CME FedWatch](https://www.cmegroup.com/markets/interest-rates/cme-fedwatch-tool.html) | 🛠 в планах | — |  |
-| `farside` | [Farside (потоки ETF)](https://farside.co.uk) | 🛠 в планах | — | парсинг HTML |
-| `treasury` | [US Treasury FiscalData](https://fiscaldata.treasury.gov) | 🛠 в планах | — | ликвидность (TGA) |
-| `sosovalue` | [SoSoValue (ETF)](https://sosovalue.com) | 🛠 в планах | — |  |
+| `farside` | [Farside (потоки ETF)](https://farside.co.uk) | 🛠 в планах | — | защита Cloudflare |
 | `tradingeconomics` | [Trading Economics](https://tradingeconomics.com) | 🛠 в планах | — | экономический календарь |

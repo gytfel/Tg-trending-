@@ -1,6 +1,6 @@
 """Парсеры источников на заготовленных ответах API (формат по документации бирж)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -274,3 +274,127 @@ def test_ticker_match_is_case_and_boundary_aware():
     items = parse_feed(ATOM.replace("$BTC", "WBTCX and op-ed"), "Ex")
     assert relevant(items, Asset(symbol="BTC")) == []
     assert relevant(items, Asset(symbol="OP")) == []
+
+
+async def test_treasury_ff_calendar_and_polymarket(registry, fake_http):
+    upcoming = (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%dT13:30:00+00:00")
+    old = (datetime.now(UTC) - timedelta(days=3)).strftime("%Y-%m-%dT13:30:00+00:00")
+    fake_http.add(
+        "api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/dts/operating_cash_balance",
+        {
+            "data": [
+                {
+                    "record_date": "2026-12-18",
+                    "account_type": "Treasury General Account (TGA) Closing Balance",
+                    "open_today_bal": "900000",
+                    "close_today_bal": "null",
+                },
+                {
+                    "record_date": "2026-12-18",
+                    "account_type": "Treasury General Account (TGA) Opening Balance",
+                    "open_today_bal": "909000",
+                    "close_today_bal": "null",
+                },
+            ]
+        },
+    ).add(
+        "nfs.faireconomy.media/ff_calendar_thisweek.json",
+        [
+            {
+                "title": "Core PCE m/m",
+                "country": "USD",
+                "date": upcoming,
+                "impact": "High",
+                "forecast": "0.2%",
+                "previous": "0.3%",
+            },
+            {"title": "Old CPI", "country": "USD", "date": old, "impact": "High", "forecast": "", "previous": ""},
+            {
+                "title": "Minor Event",
+                "country": "EUR",
+                "date": upcoming,
+                "impact": "High",
+                "forecast": "",
+                "previous": "",
+            },
+        ],
+    ).add(
+        "gamma-api.polymarket.com/events",
+        [
+            {
+                "title": "Bitcoin hits $120K in 2026?",
+                "markets": [{"outcomes": '["Yes", "No"]', "outcomePrices": '["0.64", "0.36"]', "groupItemTitle": ""}],
+            }
+        ],
+    )
+
+    tga = (await fetch(registry, fake_http, "treasury", None)).metrics[0]
+    assert tga.key == "tga_balance" and tga.value == 900_000_000_000 and tga.change < 0
+
+    cal = (await fetch(registry, fake_http, "ff_calendar", None)).metrics[0]
+    assert cal.key == "macro_calendar" and "Core PCE m/m (0.2% vs 0.3%)" in cal.value and "Old CPI" not in cal.value
+
+    poly = (await fetch(registry, fake_http, "polymarket", None)).metrics[0]
+    assert poly.key == "polymarket" and "Yes 64%" in poly.value
+
+
+async def test_ultrasound_and_tree_of_alpha(registry, fake_http):
+    recent_ms = int((datetime.now(UTC).timestamp() - 300) * 1000)
+    fake_http.add(
+        "ultrasound.money/api/v2/fees/burn-rates",
+        {"d1": {"rate": {"eth_per_minute": 0.5, "usd_per_minute": 1500}}, "d7": {"rate": {"eth_per_minute": 0.4}}},
+    ).add(
+        "news.treeofalpha.com/api/news",
+        [
+            {
+                "title": "ETH blob fees hit record low",
+                "url": "https://tree.news/1",
+                "time": recent_ms,
+                "sourceName": "Tree",
+                "symbols": ["ETH"],
+            },
+            {
+                "title": "Bitcoin ETF sees surge",
+                "url": "https://tree.news/2",
+                "time": recent_ms,
+                "sourceName": "Blogs",
+                "suggestions": [{"coin": "BTC"}],
+            },
+        ],
+    )
+    eth = Asset(symbol="ETH", name="Ethereum")
+    burn = (await fetch(registry, fake_http, "ultrasound", eth)).metrics[0]
+    assert burn.key == "eth_burn_24h" and burn.value == 720.0 and burn.change == pytest.approx(25.0)
+
+    news = await fetch(registry, fake_http, "tree_of_alpha", BTC)
+    assert [n.url for n in news.news] == ["https://tree.news/2"]
+
+
+async def test_etf_flows_and_coinmarketcal(registry, fake_http, monkeypatch):
+    monkeypatch.setenv("SOSOVALUE_API_KEY", "soso-key")
+    monkeypatch.setenv("COINGLASS_API_KEY", "cg-key")
+    monkeypatch.setenv("COINMARKETCAL_API_KEY", "cmc-key")
+    fake_http.add(
+        "openapi.sosovalue.com/openapi/v1/etfs/summary-history",
+        {
+            "code": 0,
+            "data": [
+                {"date": "2026-12-22", "total_net_inflow": None},
+                {"date": "2026-12-19", "total_net_inflow": -55_000_000.0, "total_net_assets": 56.2e9},
+            ],
+        },
+    ).add(
+        "open-api-v4.coinglass.com/api/etf/bitcoin/flow-history",
+        {"code": "0", "data": [{"timestamp": 1704931200000, "flow_usd": 310_000_000.0}]},
+    ).add(
+        "api.coinmarketcal.com/v2/events",
+        [{"title": "Halving Anniversary", "displayedDate": "20 May 2027"}],
+    )
+    soso = (await fetch(registry, fake_http, "sosovalue", BTC)).metrics[0]
+    assert soso.key == "etf_flow_btc" and soso.value == -55_000_000 and "56.2B" in (soso.note or "")
+
+    cg = (await fetch(registry, fake_http, "coinglass_etf", BTC)).metrics[0]
+    assert cg.key == "etf_flow_btc" and cg.value == 310_000_000
+
+    cal = (await fetch(registry, fake_http, "coinmarketcal", BTC)).metrics[0]
+    assert cal.key == "crypto_events" and "20 May 2027: Halving Anniversary" in cal.value
