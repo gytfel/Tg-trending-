@@ -1091,7 +1091,7 @@ async def test_long_ai_answer_is_not_cut(registry, dispatcher):
         await feed(msg("разбери BTC максимально подробно"))
         assert "до 850 символов" not in hub.system and "жёсткого лимита длины нет" in hub.system
         photo = [r for r in session.requests if isinstance(r, SendPhoto)][-1]
-        assert photo.caption is None  # в подпись не влез — картинка без подписи сверху, текст под ней
+        assert photo.caption is None  # в подпись не влез — картинка сверху, текст под ней
         texts_ = [r.text for r in session.requests if isinstance(r, (SendMessage, EditMessageText)) and r.text]
         joined = "\n".join(texts_)
         assert "Пункт 0:" in joined and "Пункт 29:" in joined  # ответ целиком, без обрезки
