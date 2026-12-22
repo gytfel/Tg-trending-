@@ -503,11 +503,12 @@ async def mybourse(ctx: Ctx):
 
 ```
 bot/
-  app.py             сборка: настройки, БД, HTTP, реестр, Claude, диспетчер, фоновые слежки
+  app.py             сборка: настройки, БД, Redis/FSM, polling/webhook, фоновые слежки
   handlers/          экраны: menu (старт, профиль, помощь), analyze, skills, watches, screener, chart (скриншоты)
   keyboards.py texts.py callbacks.py states.py
   query_parser.py    тикеры, кэштеги, контракты, «сравни», «навык X»
-  db.py              SQLite: users, usage (запас), skills, watches, queries (тренды)
+  db.py              БД: SQLite (aiosqlite) по умолчанию или PostgreSQL (asyncpg) через DATABASE_URL
+  cache.py           опциональный Redis-кеш (HTTP/ИИ/отчёты) и распределённые блокировки (REDIS_URL)
   services/
     analyzer.py      конвейер: запрос → активы → сбор → отчёт → вывод
     report.py        подробный отчёт (Telegram HTML), сравнение, контекст для ИИ
@@ -546,7 +547,15 @@ deploy/
   manage.sh          команда tg-trending: status, logs, update, config, probe…
 ```
 
-Стек: Python 3.11+, aiogram 3, aiohttp, aiosqlite, pydantic-settings, Anthropic SDK.
+Стек: Python 3.11+, aiogram 3, aiohttp, aiosqlite / asyncpg (PostgreSQL), redis, pydantic-settings, Anthropic SDK.
+
+## Масштабирование (Postgres, Redis, Webhook)
+
+По умолчанию бот запускается одним процессом (`SQLite` + память процесса + long polling). Для нагрузки и отказоустойчивости в `.env` включаются три независимых модуля:
+
+- **PostgreSQL (`DATABASE_URL`):** `postgresql://user:pass@host:5432/tg_trending` — переводит хранилище с SQLite на `asyncpg`-пул (`mark_triggered` атомарен даже при нескольких процессах).
+- **Redis (`REDIS_URL`):** `redis://host:6379/0` — хранит FSM-диалоги (`RedisStorage`), кеш HTTP и ответов ИИ, контекст кнопок «📋 Подробно» / «🔄 Обновить» / «📊 Источники» (7 дней) и блокировки от параллельных запросов пользователя. При недоступности Redis бот мягко деградирует на локальную память.
+- **Webhook и воркеры (`WEBHOOK_URL`, `RUN_MODE`):** при заданном `WEBHOOK_URL` поднимается `aiohttp`-сервер (`WEBHOOK_PATH`, `WEB_PORT`, проверка `WEBHOOK_SECRET`, healthcheck `HEALTH_PATH=/healthz`). Режим `RUN_MODE=updates` принимает только апдейты, `RUN_MODE=worker` (`python -m bot --mode worker`) крутит только фоновые слежки. В `docker-compose.yml` для этого добавлен профиль `scale` (`docker compose --profile scale up -d --build`).
 
 ## Тесты
 
@@ -556,7 +565,7 @@ python -m pytest -q
 ruff check bot tests
 ```
 
-359 тестов без сети. На GitHub они запускаются сами при каждом push и pull request
+552 теста без сети. На GitHub они запускаются сами при каждом push и pull request
 (`.github/workflows/tests.yml`: ruff и pytest на Python 3.11 и 3.13) — если что-то сломалось,
 у коммита будет ❌ и придёт письмо.
 
@@ -569,7 +578,8 @@ ruff check bot tests
 * валидность Telegram-HTML на «злых» входных данных;
 * сквозные сценарии через `Dispatcher`: `/start` → экраны → создание навыка → слежка → отчёт;
 * теханализ (индикаторы против эталонных формул), скринер, медкарта источников, кэш ИИ,
-  слежка за новостями и листингами, разбор скриншотов, сканер новых токенов на DEX.
+  слежка за новостями и листингами, разбор скриншотов, сканер новых токенов на DEX;
+* инфраструктура: PostgreSQL-драйвер и `$1`-запросы, Redis-кеш (HTTP/ИИ/перезапуск кнопок отчётов/блокировки) и webhook-сервер с секретом.
 
 ## Что дальше (идеи)
 
@@ -578,7 +588,7 @@ ruff check bot tests
 - [x] Слежки по контрактам (цена с DEX и ликвидность) и по метрикам (фандинг, OI, F&G)
 - [ ] Свечи и теханализ (RSI, уровни) по OHLCV бирж, графики картинкой
 - [ ] Тарифы и оплата (Telegram Stars), рефералка, история разборов
-- [ ] Redis для FSM и кеша, Postgres вместо SQLite, вебхуки вместо polling
+- [x] Redis для FSM и кеша, Postgres вместо SQLite, вебхуки вместо polling
 - [x] Встроенные навыки «из коробки» (работают без ИИ)
 - [x] Теханализ и тейки по свечам, разбор скриншота графика
 - [x] Сканер новых токенов на DEX со скам-чеком и подпиской
