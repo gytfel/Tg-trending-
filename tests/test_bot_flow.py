@@ -853,6 +853,29 @@ async def test_draft_thinking_then_card_text_typed_in_draft(registry, dispatcher
         await svc.db.close()
 
 
+async def test_draft_long_card_answer_dismisses_draft_before_photo(registry, dispatcher):
+    session, feed, svc = await draft_env(registry, dispatcher, hub=LongHub())
+    try:
+        await feed(msg("разбери BTC подробно"))
+        assert session.drafts()  # во время генерации текст шёл в черновике
+        sent_msgs = [r for r in session.requests if isinstance(r, SendMessage)]
+        dismiss = sent_msgs[0]
+        assert dismiss.text == "…" and dismiss.disable_notification is True
+        deletes = [r for r in session.requests if isinstance(r, DeleteMessage)]
+        photo = [r for r in session.requests if isinstance(r, SendPhoto)][0]
+        final = sent_msgs[-1]
+        assert photo.caption == "👇 Ответ — ниже"
+        assert (
+            session.requests.index(dismiss)
+            < session.requests.index(deletes[0])
+            < session.requests.index(photo)
+            < session.requests.index(final)
+        )
+        assert "Пункт 29:" in final.text and final.reply_markup is not None
+    finally:
+        await svc.db.close()
+
+
 async def test_draft_text_report(registry, dispatcher):
     session, feed, svc = await draft_env(registry, dispatcher, report_style="text")
     try:
