@@ -5,3 +5,54 @@ services:
     restart: unless-stopped
     volumes:
       - ./data:/app/data
+    # Для webhook пробрось порт и поставь reverse proxy (Caddy/Nginx) с HTTPS:
+    # ports:
+    #   - "${WEB_PORT:-8080}:8080"
+
+  # Расширенный стек (запуск: docker compose --profile scale up -d --build)
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["scale"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tg_trending
+      POSTGRES_USER: tgbot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_env}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tgbot -d tg_trending"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["scale"]
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    build: .
+    profiles: ["scale"]
+    env_file: .env
+    environment:
+      RUN_MODE: worker
+    command: ["python", "-m", "bot", "--mode", "worker"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pg_data:
+  redis_data:

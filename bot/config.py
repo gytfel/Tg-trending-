@@ -19,15 +19,27 @@ class Settings(BaseSettings):
     admin_ids: str = ""  # через запятую: безлимит и /sources с проверкой
     support_url: str = ""  # кнопка «💬 Поддержка» в помощи, например https://t.me/your_support
     rules_url: str = ""  # ссылка «Правила использования» в помощи
-    report_style: str = "card"  # card — картинка + живой текст; text — построчный отчёт
-    timezone: str = "UTC"  # время на карточках, например Europe/Kyiv
+    report_style: str = "card"  # card — картинка с цифрами + живой текст; text — построчный отчёт
+    timezone: str = "UTC"  # время на картинках, например Europe/Kyiv
     stream_answers: bool = True  # «печатать» ответ плавно, как ИИ-чаты
     stream_interval: float = 0.7  # секунд между кусками текста
     stream_drafts: bool = True  # в личке — черновик Telegram (sendMessageDraft): плавная анимация
     draft_interval: float = 0.25  # секунд между обновлениями черновика
 
-    # Хранилище
+    # Хранилище и масштабирование
     database_path: str = "data/bot.sqlite3"
+    database_url: str = ""  # postgresql://user:pass@host:5432/tg_trending (пусто — локальный SQLite)
+    redis_url: str = ""  # redis://localhost:6379/0 (пусто — FSM и кеш в памяти процесса)
+    run_mode: str = "all"  # all | updates (web) | worker
+
+    # Webhook (если задан WEBHOOK_URL — вместо long polling поднимается HTTP-сервер)
+    webhook_url: str = ""  # https://bot.example.com или полный https://bot.example.com/webhook
+    webhook_path: str = "/webhook"
+    webhook_secret: str = ""  # секрет заголовка X-Telegram-Bot-Api-Secret-Token
+    webhook_drop_pending: bool = False
+    web_host: str = "0.0.0.0"
+    web_port: int = 8080
+    health_path: str = "/healthz"
 
     # Лимиты
     daily_limit: int = 25  # разборов в сутки на пользователя
@@ -80,6 +92,18 @@ class Settings(BaseSettings):
     @cached_property
     def admins(self) -> set[int]:
         return {int(x) for x in self.admin_ids.replace(" ", "").split(",") if x.strip().isdigit()}
+
+    @cached_property
+    def db_target(self) -> str:
+        return self.database_url.strip() or self.database_path
+
+    @cached_property
+    def effective_run_mode(self) -> str:
+        mode = self.run_mode.strip().lower()
+        mode = "updates" if mode == "web" else mode
+        if mode not in ("all", "updates", "worker"):
+            raise ValueError(f"Неизвестный RUN_MODE={self.run_mode!r}: ожидается all | updates | worker")
+        return mode
 
     @cached_property
     def swarm_role_models(self) -> dict[str, str]:
