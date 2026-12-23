@@ -35,7 +35,7 @@ TTL = 30
 MIN_CANDLES = 50
 BYBIT_INTERVAL = {"1h": "60", "4h": "240", "1d": "D", "1w": "W"}
 # рабочий таймфрейм → (подпись, старший таймфрейм, его подпись)
-TIMEFRAMES = {"1h": ("1ч", "4h", "4ч"), "4h": ("4ч", "1d", "1д"), "1d": ("1д", "1w", "1н")}
+TIMEFRAMES = {"1h": ("1ч", "4h", "4ч"), "4h": ("4ч", "1d", "1д"), "1d": ("1д", "1н", "1н")}
 DEFAULT_TF = "4h"
 _TF_WORDS = (
     ("1h", re.compile(r"(?i)(?<![\w.])(1\s?ч|1\s?h|часовик\w*|часов(?:ой|ом|ая) график\w*|скальп\w*)(?!\w)")),
@@ -246,7 +246,7 @@ def frame(name: str, cs: list[Candle]) -> Frame:
         ema50_values=e50,
         ema200_values=e200,
     )
-    f.ema20, f.ema50, f.ema200 = e20[-1] if e20 else None, e50[-1] if e50 else None, e200[-1] if e20 else None
+    f.ema20, f.ema50, f.ema200 = e20[-1] if e20 else None, e50[-1] if e50 else None, e200[-1] if e200 else None
     if len(cs) >= 22:
         avg = statistics.mean(c.volume for c in cs[-22:-2])
         f.vol_ratio = cs[-2].volume / avg if avg else None
