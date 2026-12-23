@@ -31,7 +31,7 @@ from bot.sources.http import Http
 log = logging.getLogger(__name__)
 
 LIMIT = 300  # свечей на таймфрейм: 4ч — ~50 дней, 1д — ~10 месяцев (хватает на EMA 200)
-TTL = 300
+TTL = 30
 MIN_CANDLES = 50
 BYBIT_INTERVAL = {"1h": "60", "4h": "240", "1d": "D", "1w": "W"}
 # рабочий таймфрейм → (подпись, старший таймфрейм, его подпись)
@@ -246,7 +246,7 @@ def frame(name: str, cs: list[Candle]) -> Frame:
         ema50_values=e50,
         ema200_values=e200,
     )
-    f.ema20, f.ema50, f.ema200 = e20[-1] if e20 else None, e50[-1] if e50 else None, e200[-1] if e200 else None
+    f.ema20, f.ema50, f.ema200 = e20[-1] if e20 else None, e50[-1] if e50 else None, e200[-1] if e20 else None
     if len(cs) >= 22:
         avg = statistics.mean(c.volume for c in cs[-22:-2])
         f.vol_ratio = cs[-2].volume / avg if avg else None

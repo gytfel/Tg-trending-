@@ -51,7 +51,7 @@ log = logging.getLogger(__name__)
 
 API = "https://api.geckoterminal.com/api/v2/networks"
 PAGES = 3  # по 20 пулов на странице: ~60 самых свежих
-TTL = 120
+TTL = 30
 MIN_LIQ = 10_000
 MAX_LIQ = 50_000_000
 MAX_AGE = timedelta(hours=24)
