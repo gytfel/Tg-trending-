@@ -8,7 +8,7 @@ import statistics
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import aiohttp
 
@@ -72,6 +72,7 @@ class Snapshot:
     paused: dict[str, str] = field(default_factory=dict)  # на паузе после серии ошибок: id -> причина
     asked: int = 0
     elapsed: float = 0.0
+    news_max_age: timedelta | None = None  # по умолчанию — DEFAULT_NEWS_AGE (3 ч)
 
     # -- выборки по типам -------------------------------------------------------
 
@@ -124,11 +125,16 @@ class Snapshot:
                 return r.series
         return None
 
-    def news(self, limit: int = 5) -> list[NewsItem]:
+    def news(self, limit: int = 5, max_age: timedelta | None = None) -> list[NewsItem]:
         seen: set[str] = set()
         items: list[NewsItem] = []
+        now = datetime.now(UTC)
+        age = max_age if max_age is not None else (self.news_max_age or timedelta(hours=3))
+        cutoff = now - age
         for r in self.results:
             for n in r.news:
+                if n.published is not None and n.published < cutoff:
+                    continue
                 key = n.title.strip().lower()[:80]
                 if key in seen:
                     continue

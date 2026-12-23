@@ -31,7 +31,7 @@ from bot.sources.http import Http
 log = logging.getLogger(__name__)
 
 LIMIT = 300  # свечей на таймфрейм: 4ч — ~50 дней, 1д — ~10 месяцев (хватает на EMA 200)
-TTL = 300
+TTL = 30
 MIN_CANDLES = 50
 BYBIT_INTERVAL = {"1h": "60", "4h": "240", "1d": "D", "1w": "W"}
 # рабочий таймфрейм → (подпись, старший таймфрейм, его подпись)

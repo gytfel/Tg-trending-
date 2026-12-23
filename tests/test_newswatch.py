@@ -251,3 +251,16 @@ async def test_news_tick_falls_back_when_ai_fails(db):
     for _, text in bot.sent:
         assert_tg_html(text)
         assert "Solana ETF approved by SEC" in text and "<b>Суть:</b>" not in text
+
+
+async def test_news_alert_skips_older_than_30_minutes(db):
+    old_stamp = (datetime.now(UTC) - timedelta(hours=2)).strftime("%a, %d %b %Y %H:%M:%S GMT")
+    old_rss = (
+        f"<rss><channel><item><title>Solana DEX hacked for $5M</title>"
+        f"<link>https://ct/old</link><pubDate>{old_stamp}</pubDate></item></channel></rss>"
+    )
+    feeds = FakeHttp().add("cointelegraph.com/rss", old_rss).add("news.google.com/rss/search", rss())
+    bot = Bot()
+    await db.add_watch(42, "SOL", "news", 0, None)
+    w = NewsWatcher(bot, db, feeds, resolver=resolver)
+    assert await w.tick() == 0 and bot.sent == []

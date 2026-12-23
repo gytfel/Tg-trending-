@@ -31,7 +31,7 @@ from bot.sources.providers.flows import rows_of, to_time
 from bot.sources.providers.news import clean, relevant
 from bot.sources.registry import source
 
-TTL = 600
+TTL = 60
 NEWS = {"category": Category.NEWS, "scope": Scope.ANY}
 
 

@@ -355,3 +355,40 @@ async def test_twitterapi_io(registry):
     (n,) = await registry.get("twitterapi_io").fetcher(Ctx(http=http, asset=XYZ, key="K"))
     assert n.source == "X @lookonchain" and n.published == RECENT
     assert "$XYZ" in http.calls[0][2]["query"]
+
+
+def test_news_window_and_freshness_filtering():
+    from bot.sources.base import Category, NewsItem, SourceResult
+    from bot.sources.collector import Snapshot
+    from bot.sources.providers.news import DEFAULT_NEWS_AGE, news_window, relevant
+
+    assert news_window("разбери BTC") == DEFAULT_NEWS_AGE == timedelta(hours=3)
+    assert news_window("разбери BTC за 3 дня") == timedelta(days=3)
+    assert news_window("новости ETH за три дня") == timedelta(days=3)
+    assert news_window("SOL за неделю") == timedelta(days=7)
+    assert news_window("BTC за сутки") == timedelta(hours=24)
+    assert news_window("BTC сегодня") == timedelta(hours=24)
+    assert news_window("BTC за час") == timedelta(hours=1)
+    assert news_window("BTC за 12 часов") == timedelta(hours=12)
+    assert news_window("BTC за 30 мин") == timedelta(minutes=30)
+
+    old = NOW - timedelta(days=2)
+    fresh = NOW - timedelta(minutes=15)
+    # relevant() сортирует от самых свежих, даже если лента пришла не по порядку
+    got = relevant([NewsItem("Old XYZ", "https://a/1", old, "A"), NewsItem("New XYZ", "https://b/2", fresh, "B")], XYZ)
+    assert [n.title for n in got] == ["New XYZ", "Old XYZ"]
+
+    snap = Snapshot(
+        asset=XYZ,
+        results=[
+            SourceResult(
+                source_id="s",
+                name="S",
+                category=Category.NEWS,
+                news=[NewsItem("Old XYZ", "https://a/1", old, "A"), NewsItem("New XYZ", "https://b/2", fresh, "B")],
+            )
+        ],
+    )
+    assert [n.title for n in snap.news()] == ["New XYZ"]
+    snap.news_max_age = timedelta(days=3)
+    assert [n.title for n in snap.news()] == ["New XYZ", "Old XYZ"]

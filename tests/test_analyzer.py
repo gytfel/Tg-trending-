@@ -262,3 +262,29 @@ async def test_synthesis_goes_to_ai(registry):
     synth = [s for s in skills if s.name == "свод"]
     assert synth and synth[0].content.startswith("Пользователь вызвал несколько навыков")
     assert "Свод бота:" in synth[0].content and "🧠 <b>Свод · BTC</b>" in res.text
+
+
+async def test_refresh_bypasses_ai_and_http_cache(registry):
+    from bot.sources.http import Http, fresh_requests
+
+    reg = small_registry(registry, ["binance", "coingecko"])
+    llm = CountingLLM()
+    an = Analyzer(btc_http(), reg, llm, deadline=3, ai_cache_seconds=180)
+    await an.analyze(parse_query("разбери BTC"), [])
+    await an.analyze(parse_query("разбери BTC"), [])
+    assert llm.calls == 1
+    await an.analyze(parse_query("разбери BTC"), [], fresh=True)
+    assert llm.calls == 2
+
+    http = Http()
+    hits = [0]
+
+    async def factory():
+        hits[0] += 1
+        return {"v": hits[0]}
+
+    assert await http.memo("k", 60, factory) == {"v": 1}
+    assert await http.memo("k", 60, factory) == {"v": 1}
+    with fresh_requests(True):
+        assert await http.memo("k", 60, factory) == {"v": 2}
+    assert await http.memo("k", 60, factory) == {"v": 2}  # кеш обновился свежим значением

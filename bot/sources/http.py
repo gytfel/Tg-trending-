@@ -11,6 +11,8 @@ import logging
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 import aiohttp
@@ -21,6 +23,20 @@ log = logging.getLogger(__name__)
 
 DEFAULT_UA = "Mozilla/5.0 (compatible; TgTrendingBot/0.1; +https://github.com/gytfel/Tg-trending-)"
 MAX_HEADER = 64 * 1024
+_FRESH: ContextVar[bool] = ContextVar("http_fresh", default=False)
+
+
+@contextmanager
+def fresh_requests(enabled: bool = True):
+    """Внутри блока запросы обходят чтение HTTP-кеша (память и Redis), но обновляют его."""
+    if not enabled:
+        yield
+        return
+    token = _FRESH.set(True)
+    try:
+        yield
+    finally:
+        _FRESH.reset(token)
 
 
 class HttpError(Exception):
@@ -103,16 +119,18 @@ class Http:
         Запрос выполняется в отдельной задаче: если вызывающий отменён по
         дедлайну, ответ всё равно долетит и попадёт в кеш для следующих.
         """
-        found, value = self._cache_get(key)
-        if found:
-            return value
-        task = self._inflight.get(key)
+        fresh = _FRESH.get()
+        if not fresh:
+            found, value = self._cache_get(key)
+            if found:
+                return value
+        task = self._inflight.get(key) if not fresh else None
         if task is None:
             shared_key = f"tg:http:{hashlib.sha256(key.encode()).hexdigest()}"
 
             async def runner() -> Any:
                 try:
-                    if ttl > 0 and self._shared is not None and self._shared.enabled:
+                    if not fresh and ttl > 0 and self._shared is not None and self._shared.enabled:
                         hit, cached = await self._shared.get_json(shared_key)
                         if hit:
                             self._cache_put(key, ttl, cached)
@@ -141,7 +159,7 @@ class Http:
         params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
         json_body: Any = None,
-        ttl: float = 30,
+        ttl: float = 5,
         as_text: bool = False,
     ) -> Any:
         clean = _clean_params(params)
@@ -173,7 +191,7 @@ class Http:
         params: dict[str, Any] | None = None,
         *,
         headers: dict[str, str] | None = None,
-        ttl: float = 30,
+        ttl: float = 5,
     ) -> Any:
         return await self.request("GET", url, params=params, headers=headers, ttl=ttl)
 

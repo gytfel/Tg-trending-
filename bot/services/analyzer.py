@@ -25,7 +25,8 @@ from bot.services.swarm import Swarm
 from bot.sources.base import Asset, Category
 from bot.sources.collector import Snapshot, collect
 from bot.sources.health import Health
-from bot.sources.http import Http
+from bot.sources.http import Http, fresh_requests
+from bot.sources.providers.news import news_window
 from bot.sources.registry import Registry
 from bot.sources.resolver import resolve_contract, resolve_symbol
 
@@ -203,10 +204,16 @@ class Analyzer:
         skills: list[Skill],
         progress: Progress | None = None,
         live: LiveSink | None = None,
+        *,
+        fresh: bool = False,
     ) -> AnalysisResult:
-        """live — куда показывать ответ ИИ прямо по мере генерации (см. handlers/live.py)."""
+        """live — куда показывать ответ ИИ прямо по мере генерации (см. handlers/live.py).
+
+        fresh=True — принудительно обойти HTTP- и ИИ-кеш (кнопка «🔄 Обновить»).
+        """
         t0 = time.monotonic()
         progress = progress if progress is not None else Progress()
+        win = news_window(q.raw)
 
         targets = q.targets
         # «почему упали акции Nvidia», «что с Nasdaq», «ставка ФРС» — вопрос про фондовый рынок:
@@ -233,7 +240,9 @@ class Analyzer:
             if topic is not None:  # котировки и новости по теме — параллельно со сбором фона рынка
                 await progress.step("📈", f"Фондовый рынок: котировки и новости — {topic.title}")
                 stock_task = asyncio.create_task(stocks.gather(self.http, topic))
-            (g,) = await self._collect_all([(self.registry.for_overview(), None)], progress)
+            with fresh_requests(fresh):
+                (g,) = await self._collect_all([(self.registry.for_overview(), None)], progress)
+            g.news_max_age = win
             td = None
             if stock_task is not None:
                 try:
@@ -259,6 +268,7 @@ class Analyzer:
                 prefix=[stock_block, body, news, *blocks.values()],
                 use_swarm=td is None and self._use_swarm(q, "overview", skills),
                 extra={"stock_market": stocks.context(td)} if td is not None else None,
+                fresh=fresh,
             )
             hint = (
                 "<i>Почему именно — объяснит ИИ: с ключом ИИ он сведёт котировки и заголовки в ответ.</i>"
@@ -297,7 +307,10 @@ class Analyzer:
         await progress.update("Нашёл: " + "; ".join(describe_asset(a) for a in assets))
 
         jobs = [(self.registry.for_asset(a), a) for a in assets] + [(self.registry.for_global(), None)]
-        *snaps, g = await self._collect_all(jobs, progress)
+        with fresh_requests(fresh):
+            *snaps, g = await self._collect_all(jobs, progress)
+        for s in (*snaps, g):
+            s.news_max_age = win
 
         found = [s for s in snaps if s.price() is not None or s.dex_pairs()]
         if not found:
@@ -321,7 +334,11 @@ class Analyzer:
         kind = "compare" if compare else ("contract" if assets[0].contract else "asset")
         card = cards.build_card(kind, found, g)
         # «тейки 1ч», «теханализ дневка» — рабочий таймфрейм из вопроса, по умолчанию 4ч
-        tas = await self._ta(found, ta.timeframe_from(q.raw)) if any(b.needs_ta for b in builtins) else {}
+        if any(b.needs_ta for b in builtins):
+            with fresh_requests(fresh):
+                tas = await self._ta(found, ta.timeframe_from(q.raw))
+        else:
+            tas = {}
         if kind == "asset" and len(found) == 1 and tas:
             sym = (found[0].asset.symbol or "").upper() if found[0].asset else ""
             builtin_keys = {b.key for b in builtins}
@@ -348,6 +365,7 @@ class Analyzer:
             card=card,
             prefix=list(sections),
             use_swarm=self._use_swarm(q, kind, skills),
+            fresh=fresh,
         )
         if verdict:
             sections.append(verdict)
@@ -584,6 +602,7 @@ class Analyzer:
         prefix: list[str] | None = None,
         use_swarm: bool = True,
         extra: dict | None = None,
+        fresh: bool = False,
     ) -> tuple[str, bool, list[swarm.AgentResult], str | None]:
         """Рой агентов (если включён) → итог главного аналитика → или вывод по правилам.
 
@@ -591,7 +610,9 @@ class Analyzer:
         """
         blocks: list[str] = []
         agents: list[swarm.AgentResult] = []
-        key = self._ai_key(q, snaps, skills, use_swarm) if (self.llm.enabled or use_swarm) else None
+        key = (
+            None if fresh else (self._ai_key(q, snaps, skills, use_swarm) if (self.llm.enabled or use_swarm) else None)
+        )
         hit = await self._ai_get(key)
         if hit is not None:
             agents = hit[0]
