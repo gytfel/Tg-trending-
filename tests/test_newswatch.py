@@ -264,3 +264,77 @@ async def test_news_alert_skips_older_than_30_minutes(db):
     await db.add_watch(42, "SOL", "news", 0, None)
     w = NewsWatcher(bot, db, feeds, resolver=resolver)
     assert await w.tick() == 0 and bot.sent == []
+
+
+async def test_news_watcher_uses_tree_of_alpha_and_respects_health(db):
+    from bot.sources.health import Health
+    from bot.sources.http import HttpError
+
+    recent_ms = int((datetime.now(UTC) + timedelta(minutes=1)).timestamp() * 1000)
+    health = Health(auth_limit=2)
+    health.record([("cointelegraph", "HTTP 403"), ("cointelegraph", "HTTP 403")])
+    health.record([("binance_announcements", "HTTP 403"), ("binance_announcements", "HTTP 403")])
+    assert health.is_paused("cointelegraph") and health.is_paused("binance_announcements")
+
+    feeds = (
+        FakeHttp()
+        .add("api.bybit.com/v5/announcements", HttpError(403, "bybit"))
+        .add(
+            "news.treeofalpha.com/api/news",
+            [
+                {
+                    "title": "Solana ETF approved by SEC",
+                    "url": "https://tree.news/sol-etf",
+                    "time": recent_ms,
+                    "sourceName": "TreeNews",
+                }
+            ],
+        )
+        .add("news.google.com/rss/search", rss())
+    )
+    bot = Bot()
+    await db.add_watch(42, "SOL", "news", 0, None)
+    w = NewsWatcher(bot, db, feeds, resolver=resolver, health=health)
+    assert await w.tick() == 1
+    assert "Solana ETF approved by SEC" in bot.sent[0][1]
+    assert not any("cointelegraph.com/rss" in u for _, u, _ in feeds.calls)
+    assert not any("binance.com/bapi/composite" in u for _, u, _ in feeds.calls)
+
+    # После второго 403 подряд Bybit тоже уходит на паузу и больше не опрашивается
+    assert not health.is_paused("bybit_announcements")
+    await w.tick()
+    assert health.is_paused("bybit_announcements")
+    bybit_calls = sum(1 for _, u, _ in feeds.calls if "api.bybit.com/v5/announcements" in u)
+    await w.tick()
+    assert sum(1 for _, u, _ in feeds.calls if "api.bybit.com/v5/announcements" in u) == bybit_calls
+
+
+async def test_news_watcher_parallel_google_news(db):
+    import asyncio
+
+    active = 0
+    max_active = 0
+    gate = asyncio.Event()
+
+    class ParallelHttp(FakeHttp):
+        async def get_text(self, url, params=None, *, headers=None, ttl=300):
+            nonlocal active, max_active
+            if "news.google.com/rss/search" in url and "site%3A" not in url:
+                active += 1
+                max_active = max(max_active, active)
+                if active >= 2:
+                    gate.set()
+                try:
+                    await asyncio.wait_for(gate.wait(), timeout=0.5)
+                finally:
+                    active -= 1
+                return rss()
+            return await super().get_text(url, params, headers=headers, ttl=ttl)
+
+    http = ParallelHttp().add("news.google.com/rss/search", rss())
+    bot = Bot()
+    for sym in ("SOL", "BTC", "ETH"):
+        await db.add_watch(42, sym, "news", 0, None)
+    w = NewsWatcher(bot, db, http, resolver=resolver)
+    await w.tick()
+    assert max_active >= 2

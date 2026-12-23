@@ -27,16 +27,18 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+import aiohttp
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
 from bot.db import Database, Watch
 from bot.formatting import ago, esc, esc_attr, fmt_price, plural
 from bot.services.watches import ALL_LISTINGS, NEWS_KINDS
-from bot.sources.base import Asset, NewsItem, num
+from bot.sources.base import Asset, NewsItem, NoData, num
 from bot.sources.collector import NOT_IN_TOP
-from bot.sources.http import Http
-from bot.sources.providers.announcements import exchange_items, telegram_items
-from bot.sources.providers.news import FEEDS, feed_items, google_coin_news, mention_re
+from bot.sources.health import Health
+from bot.sources.http import Http, HttpError
+from bot.sources.providers.announcements import EXCHANGES, telegram_items
+from bot.sources.providers.news import FEEDS, feed_items, google_coin_news, mention_re, tree_news_items
 from bot.sources.resolver import resolve_symbol
 
 if TYPE_CHECKING:
@@ -51,7 +53,23 @@ FRESH = timedelta(minutes=30)  # старше — уже не срочная н�
 KEEP = timedelta(hours=24)  # истории помним сутки
 MAX_PER_DAY = 4  # уведомлений о новостях по одной монете в сутки
 MAX_COINS = 40  # монет за один проход (каждая — запрос в Google News, с кешем)
+NEWS_CONCURRENCY = 6  # сколько монет параллельно опрашивать в Google News
 FEED_TTL = 45
+
+
+def _err_label(exc: BaseException) -> str | None:
+    if isinstance(exc, NoData):
+        return None
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(exc, HttpError):
+        return None if exc.status in (400, 404) else f"HTTP {exc.status}"
+    if isinstance(exc, aiohttp.ClientConnectionError):
+        return "нет соединения"
+    if isinstance(exc, aiohttp.ClientResponseError):
+        return f"битый ответ {exc.status}"
+    return type(exc).__name__
+
 
 IMPORTANT = re.compile(
     r"(?i)(?<!\w)(list(?:s|ed|ing)|delist\w*|hack\w*|exploit\w*|breach\w*|stolen|drain\w*|etfs?|sec|"
@@ -161,6 +179,7 @@ class NewsWatcher:
         llm: LLM | None = None,
         summary_timeout: float = 12.0,
         interval: float = 300,
+        health: Health | None = None,
         resolver: Callable[[Http, str], Awaitable[Asset]] = resolve_symbol,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
@@ -168,6 +187,7 @@ class NewsWatcher:
         self.llm = llm
         self.summary_timeout = summary_timeout
         self.interval = interval
+        self.health = health
         self.resolver = resolver
         self.now = now
         self.stories: dict[str, list[Story]] = {}
@@ -256,23 +276,61 @@ class NewsWatcher:
         return self._assets[sym]
 
     async def _feeds(self) -> list[NewsItem]:
+        outcomes: list[tuple[str, str | None]] = []
+
+        def paused(sid: str) -> bool:
+            return self.health is not None and self.health.is_paused(sid)
+
         async def one(feed: tuple[str, str, str, str]) -> list[NewsItem]:
-            _, name, url, homepage = feed
+            fid, name, url, homepage = feed
+            if paused(fid):
+                return []
             try:
-                return await feed_items(self.http, name, url, homepage, ttl=FEED_TTL)
-            except Exception:  # noqa: BLE001 — одно издание не должно мешать остальным
+                items = await feed_items(self.http, name, url, homepage, ttl=FEED_TTL)
+                outcomes.append((fid, None))
+                return items
+            except Exception as e:  # noqa: BLE001 — одно издание не должно мешать остальным
+                outcomes.append((fid, _err_label(e)))
                 return []
 
-        async def first_hand() -> list[NewsItem]:
-            # объявления бирж и Telegram-каналы: о листинге там пишут раньше всех
+        async def one_exchange(sid: str, fetch) -> list[NewsItem]:
+            if paused(sid):
+                return []
             try:
-                ex, tg = await asyncio.gather(exchange_items(self.http), telegram_items(self.http, ttl=FEED_TTL))
+                items = await fetch(self.http)
+                outcomes.append((sid, None))
+                return items
+            except Exception as e:  # noqa: BLE001
+                outcomes.append((sid, _err_label(e)))
+                return []
+
+        async def tree_news() -> list[NewsItem]:
+            if paused("tree_of_alpha"):
+                return []
+            try:
+                items = await tree_news_items(self.http, limit=25, ttl=FEED_TTL)
+                outcomes.append(("tree_of_alpha", None))
+                return items
+            except Exception as e:  # noqa: BLE001
+                outcomes.append(("tree_of_alpha", _err_label(e)))
+                return []
+
+        async def tg_news() -> list[NewsItem]:
+            try:
+                return await telegram_items(self.http, ttl=FEED_TTL)
             except Exception:  # noqa: BLE001
                 return []
-            return ex + tg
 
+        groups = await asyncio.gather(
+            *(one(f) for f in FEEDS),
+            *(one_exchange(sid, fetch) for sid, _, fetch, _ in EXCHANGES),
+            tree_news(),
+            tg_news(),
+        )
+        if self.health is not None and outcomes:
+            self.health.record(outcomes)
         out: list[NewsItem] = []
-        for items in await asyncio.gather(*(one(f) for f in FEEDS), first_hand()):
+        for items in groups:
             out += items
         return out
 
@@ -322,20 +380,25 @@ class NewsWatcher:
         symbols = sorted({w.symbol for w in watches})[:MAX_COINS]
         feeds = await self._feeds()
         now = self.now()
-        for sym in symbols:
-            asset = await self._asset(sym)
-            pat = mention_re(asset)
-            if pat is None:
-                continue
-            items = [n for n in feeds if pat.search(n.title)]
-            query = f'"{asset.name}" crypto' if asset.name and asset.name.upper() != sym else f"{sym} crypto"
-            try:
-                items += [n for n in await google_coin_news(self.http, query) if pat.search(n.title)]
-            except Exception as e:  # noqa: BLE001
-                log.debug("google news %s: %r", sym, e)
-            fresh = [n for n in items if n.published is None or now - n.published <= FRESH]
-            coin = tokens(" ".join(x for x in (asset.name, sym) if x))
-            self.absorb(sym, fresh, coin)
+        sem = asyncio.Semaphore(NEWS_CONCURRENCY)
+
+        async def load_symbol(sym: str) -> None:
+            async with sem:
+                asset = await self._asset(sym)
+                pat = mention_re(asset)
+                if pat is None:
+                    return
+                items = [n for n in feeds if pat.search(n.title)]
+                query = f'"{asset.name}" crypto' if asset.name and asset.name.upper() != sym else f"{sym} crypto"
+                try:
+                    items += [n for n in await google_coin_news(self.http, query) if pat.search(n.title)]
+                except Exception as e:  # noqa: BLE001
+                    log.debug("google news %s: %r", sym, e)
+                fresh = [n for n in items if n.published is None or now - n.published <= FRESH]
+                coin = tokens(" ".join(x for x in (asset.name, sym) if x))
+                self.absorb(sym, fresh, coin)
+
+        await asyncio.gather(*(load_symbol(sym) for sym in symbols))
 
         sent = 0
         failed_summaries: set[str] = set()

@@ -127,7 +127,7 @@ async def build_services(settings: Settings) -> Services:
         registry=registry,
         llm=llm,
         analyzer=analyzer,
-        prices=PriceService(http, registry),
+        prices=PriceService(http, registry, health=health),
         quota=Quota(db, settings.daily_limit, settings.admins),
         trending=Trending(db, settings.trending_hours),
         swarm=swarm,
@@ -305,7 +305,13 @@ async def main(*, mode_override: str | None = None) -> None:
                 asyncio.create_task(Watcher(bot, svc.db, svc.prices, settings.watch_interval).run()),
                 asyncio.create_task(
                     NewsWatcher(
-                        bot, svc.db, svc.http, svc.prices, llm=svc.llm, interval=settings.news_watch_interval
+                        bot,
+                        svc.db,
+                        svc.http,
+                        svc.prices,
+                        llm=svc.llm,
+                        interval=settings.news_watch_interval,
+                        health=svc.health,
                     ).run()
                 ),
                 asyncio.create_task(
