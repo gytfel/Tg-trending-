@@ -75,7 +75,7 @@ async def refresh(cb: CallbackQuery, svc: Services) -> None:
         return
     await cb.answer("Обновляю…")
     in_group = cb.message.chat.type != ChatType.PRIVATE
-    await run_analysis(cb.message, cb.from_user.id, last.text, svc, reply=in_group)
+    await run_analysis(cb.message, cb.from_user.id, last.text, svc, reply=in_group, fresh=True)
 
 
 @router.callback_query(ReportCb.filter(F.action == "details"))
@@ -182,7 +182,9 @@ async def send_glossary(chat_msg: Message, terms: list[glossary.Term], svc: Serv
     await send(glossary.render(terms), reply_markup=keyboards.glossary(terms, ai=svc.llm.enabled))
 
 
-async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services, *, reply: bool = False) -> None:
+async def run_analysis(
+    chat_msg: Message, user_id: int, text: str, svc: Services, *, reply: bool = False, fresh: bool = False
+) -> None:
     """reply=True — в группах отвечаем на сообщение пользователя, чтобы было видно, кому ответ."""
     respond = chat_msg.reply if reply else chat_msg.answer
     skills = await svc.db.list_skills(user_id)
@@ -277,7 +279,7 @@ async def run_analysis(chat_msg: Message, user_id: int, text: str, svc: Services
             )
         try:
             async with ChatActionSender.typing(bot=chat_msg.bot, chat_id=chat_msg.chat.id):
-                result = await svc.analyzer.analyze(parsed, used_skills, thinking, live=live)
+                result = await svc.analyzer.analyze(parsed, used_skills, thinking, live=live, fresh=fresh)
         finally:
             await thinking.close()
     except Exception:  # noqa: BLE001

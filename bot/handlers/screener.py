@@ -34,7 +34,7 @@ async def screen_text(key: str, svc: Services) -> str:
     if key not in screener.SCREENS:
         return body
     now = now_in(svc.settings.timezone)
-    return f"{body}\n\n<i>Binance · Bybit · CoinGecko · {now:%H:%M} · обновляется раз в 2 мин · не финсовет</i>"
+    return f"{body}\n\n<i>Binance · Bybit · CoinGecko · {now:%H:%M} · обновляется раз в 30 сек · не финсовет</i>"
 
 
 async def newpools_view(key: str, svc: Services, user_id: int | None) -> tuple[str, InlineKeyboardMarkup]:
@@ -50,7 +50,7 @@ async def newpools_view(key: str, svc: Services, user_id: int | None) -> tuple[s
     now = now_in(svc.settings.timezone)
     text = (
         f"{body}\n\n<i>GeckoTerminal · GoPlus · Honeypot.is · RugCheck · {now:%H:%M} · "
-        "обновляется раз в 2 мин · не финсовет</i>"
+        "обновляется раз в 30 сек · не финсовет</i>"
     )
     watching = None
     if user_id is not None:
