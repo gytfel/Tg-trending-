@@ -290,66 +290,66 @@ class Watcher:
         watches = [w for w in await self.db.active_watches() if w.kind in KINDS]  # новости — у NewsWatcher
         if not watches:
             return 0
-        fired = 0
-
         price_w = [w for w in watches if w.kind in PRICE_KINDS]
-        if price_w:
-            prices = await self.prices.many({w.symbol for w in price_w})
-            for w in price_w:
-                price = prices.get(w.symbol)
-                if price is not None and is_triggered(w, price):
-                    label = f"токен {short_addr(w.symbol)}" if is_contract(w.symbol) else w.symbol
-                    fired += await self._fire(w, price, fmt_price(price), btn_label=label)
-
         liq_w = [w for w in watches if w.kind in LIQ_KINDS]
-        if liq_w:
-            infos = await self.prices.many_dex({w.symbol for w in liq_w})
-            for w in liq_w:
-                price, liq = infos.get(w.symbol, (None, None))
-                if liq is not None and is_triggered(w, liq):
-                    note = f"ликвидность {fmt_big(liq)}" + (f" · цена {fmt_price(price)}" if price else "")
-                    fired += await self._fire(w, liq, note, btn_label=f"токен {short_addr(w.symbol)}")
-
         fund_w = [w for w in watches if w.kind in FUNDING_KINDS]
-        if fund_w:
-            liquid_rates = (
-                await self.prices.all_funding(min_turnover=5_000_000)
-                if any(w.symbol == ALL_LISTINGS for w in fund_w)
-                else {}
-            )
-            all_rates = (
-                await self.prices.all_funding(min_turnover=0) if any(w.symbol != ALL_LISTINGS for w in fund_w) else {}
-            )
-            for w in fund_w:
-                if w.symbol == ALL_LISTINGS:
-                    matches = [(sym, r) for sym, r in liquid_rates.items() if is_triggered(w, r)]
-                    if matches:
-                        sym, r = max(matches, key=lambda x: abs(x[1]))
-                        fired += await self._fire(w, r, f"{esc(sym)}: {_fmt_funding(r)}", ask_symbol=sym, btn_label=sym)
-                    continue
-                val = all_rates.get(w.symbol)
-                if val is None:
-                    val = await self.prices.funding(w.symbol)
-                if val is not None and is_triggered(w, val):
-                    fired += await self._fire(w, val, _fmt_funding(val))
-
         oi_w = [w for w in watches if w.kind in OI_KINDS]
-        if oi_w:
-            ois = await self.prices.many_oi({w.symbol for w in oi_w})
-            for w in oi_w:
-                oi = ois.get(w.symbol)
-                if oi is not None and is_triggered(w, oi):
-                    fired += await self._fire(w, oi, fmt_big(oi))
-
         fg_w = [w for w in watches if w.kind in FG_KINDS]
-        if fg_w:
-            fg = await self.prices.fear_greed()
-            if fg is not None:
-                for w in fg_w:
-                    if is_triggered(w, float(fg)):
-                        fired += await self._fire(
-                            w, float(fg), f"{fg} / 100", ask_symbol="что на рынке?", btn_label="рынок"
-                        )
+
+        async def empty_dict():
+            return {}
+
+        async def empty_none():
+            return None
+
+        need_liq_fund = any(w.symbol == ALL_LISTINGS for w in fund_w)
+        need_all_fund = any(w.symbol != ALL_LISTINGS for w in fund_w)
+        prices, infos, liquid_rates, all_rates, ois, fg = await asyncio.gather(
+            self.prices.many({w.symbol for w in price_w}) if price_w else empty_dict(),
+            self.prices.many_dex({w.symbol for w in liq_w}) if liq_w else empty_dict(),
+            self.prices.all_funding(min_turnover=5_000_000) if need_liq_fund else empty_dict(),
+            self.prices.all_funding(min_turnover=0) if need_all_fund else empty_dict(),
+            self.prices.many_oi({w.symbol for w in oi_w}) if oi_w else empty_dict(),
+            self.prices.fear_greed() if fg_w else empty_none(),
+        )
+
+        fired = 0
+        for w in price_w:
+            price = prices.get(w.symbol)
+            if price is not None and is_triggered(w, price):
+                label = f"токен {short_addr(w.symbol)}" if is_contract(w.symbol) else w.symbol
+                fired += await self._fire(w, price, fmt_price(price), btn_label=label)
+
+        for w in liq_w:
+            price, liq = infos.get(w.symbol, (None, None))
+            if liq is not None and is_triggered(w, liq):
+                note = f"ликвидность {fmt_big(liq)}" + (f" · цена {fmt_price(price)}" if price else "")
+                fired += await self._fire(w, liq, note, btn_label=f"токен {short_addr(w.symbol)}")
+
+        for w in fund_w:
+            if w.symbol == ALL_LISTINGS:
+                matches = [(sym, r) for sym, r in liquid_rates.items() if is_triggered(w, r)]
+                if matches:
+                    sym, r = max(matches, key=lambda x: abs(x[1]))
+                    fired += await self._fire(w, r, f"{esc(sym)}: {_fmt_funding(r)}", ask_symbol=sym, btn_label=sym)
+                continue
+            val = all_rates.get(w.symbol)
+            if val is None:
+                val = await self.prices.funding(w.symbol)
+            if val is not None and is_triggered(w, val):
+                fired += await self._fire(w, val, _fmt_funding(val))
+
+        for w in oi_w:
+            oi = ois.get(w.symbol)
+            if oi is not None and is_triggered(w, oi):
+                fired += await self._fire(w, oi, fmt_big(oi))
+
+        if fg is not None:
+            for w in fg_w:
+                if is_triggered(w, float(fg)):
+                    fired += await self._fire(
+                        w, float(fg), f"{fg} / 100", ask_symbol="что на рынке?", btn_label="рынок"
+                    )
 
         return fired
 
