@@ -47,11 +47,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-FRESH = timedelta(hours=3)  # старше — уже не новость
+FRESH = timedelta(minutes=30)  # старше — уже не срочная новость для алерта
 KEEP = timedelta(hours=24)  # истории помним сутки
 MAX_PER_DAY = 4  # уведомлений о новостях по одной монете в сутки
 MAX_COINS = 40  # монет за один проход (каждая — запрос в Google News, с кешем)
-FEED_TTL = 240
+FEED_TTL = 45
 
 IMPORTANT = re.compile(
     r"(?i)(?<!\w)(list(?:s|ed|ing)|delist\w*|hack\w*|exploit\w*|breach\w*|stolen|drain\w*|etfs?|sec|"
