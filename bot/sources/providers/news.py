@@ -19,7 +19,38 @@ from bot.sources.registry import planned, source
 
 ATOM = "{http://www.w3.org/2005/Atom}"
 DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
-MAX_AGE = timedelta(days=3)
+MAX_AGE = timedelta(days=7)  # сколько максимум держим заголовки из лент (для запросов «за 3 дня» / «за неделю»)
+DEFAULT_NEWS_AGE = timedelta(hours=3)  # в обычном разборе — только свежие новости, без старых хвостов
+_WORD_NUM = {"пару": 2, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5, "шесть": 6, "семь": 7}
+_WIN_MIN = re.compile(r"(?i)(?:за\s+(?:последн\w+\s+)?)(\d{1,4})\s*мин\w*")
+_WIN_HOUR = re.compile(r"(?i)(?:за\s+(?:последн\w+\s+)?)(\d{1,3})\s*(?:ч|час\w*|h)\b")
+_WIN_DAY = re.compile(
+    r"(?i)(?:за\s+(?:последн\w+\s+)?)(\d{1,2}|пару|два|две|три|четыре|пять|шесть|семь)\s*(?:д|дн\w*|day\w*)\b"
+)
+_WIN_WEEK = re.compile(r"(?i)\b(?:за\s+(?:последн\w+\s+)?недел\w*|last\s+week|7d)\b")
+_WIN_DAY1 = re.compile(r"(?i)\b(?:за\s+(?:последн\w+\s+)?(?:сутки|день)|сегодня|today|24h)\b")
+_WIN_HOUR1 = re.compile(r"(?i)\b(?:за\s+(?:последн\w+\s+)?час|last\s+hour|1h)\b")
+
+
+def news_window(text: str) -> timedelta:
+    """Какой горизонт новостей просил пользователь (по умолчанию — только последние 3 часа)."""
+    if m := _WIN_MIN.search(text):
+        return timedelta(minutes=max(5, min(int(m.group(1)), 1440)))
+    if m := _WIN_HOUR.search(text):
+        return timedelta(hours=max(1, min(int(m.group(1)), 168)))
+    if m := _WIN_DAY.search(text):
+        raw = m.group(1).lower()
+        days = int(raw) if raw.isdigit() else _WORD_NUM.get(raw, 3)
+        return timedelta(days=max(1, min(days, 7)))
+    if _WIN_WEEK.search(text):
+        return timedelta(days=7)
+    if _WIN_DAY1.search(text):
+        return timedelta(hours=24)
+    if _WIN_HOUR1.search(text):
+        return timedelta(hours=1)
+    return DEFAULT_NEWS_AGE
+
+
 _DOCTYPE = re.compile(r"<!DOCTYPE[^\[>]*(\[.*?\])?\s*>", re.I | re.S)
 _TAGS = re.compile(r"<[^>]+>")
 
@@ -84,6 +115,8 @@ def relevant(items: list[NewsItem], asset: Asset | None, limit: int = 5) -> list
         if pat is None:
             return []
         fresh = [n for n in fresh if pat.search(n.title)]
+    epoch = datetime.min.replace(tzinfo=UTC)
+    fresh.sort(key=lambda n: n.published or epoch, reverse=True)
     return fresh[:limit]
 
 
@@ -160,13 +193,13 @@ async def site_news(ctx: Ctx, homepage: str, name: str) -> list[NewsItem]:
     """Свежие заголовки сайта через Google News (site:…) — если сам сайт не пускает ботов."""
     host = (urlsplit(homepage).hostname or "").removeprefix("www.")
     url = f"https://news.google.com/rss/search?q={quote_plus(f'site:{host}')}+when:3d&hl=en-US&gl=US&ceid=US:en"
-    items = parse_feed(await ctx.http.get_text(url, headers=FEED_HEADERS, ttl=900), name)
+    items = parse_feed(await ctx.http.get_text(url, headers=FEED_HEADERS, ttl=120), name)
     for n in items:  # «Заголовок - Bitcoin Magazine» → «Заголовок»
         n.title = _PUBLISHER.sub("", n.title)
     return items
 
 
-async def feed_items(http: Http, name: str, url: str, homepage: str, ttl: float = 600) -> list[NewsItem]:
+async def feed_items(http: Http, name: str, url: str, homepage: str, ttl: float = 60) -> list[NewsItem]:
     """Вся лента издания (для разбора берём 5 релевантных, для слежки за новостями — всё)."""
     try:
         text = await http.get_text(url, headers=FEED_HEADERS, ttl=ttl)
@@ -184,7 +217,7 @@ async def feed_items(http: Http, name: str, url: str, homepage: str, ttl: float 
 GOOGLE_LANG = {"en": "hl=en-US&gl=US&ceid=US:en", "ru": "hl=ru&gl=RU&ceid=RU:ru"}
 
 
-async def google_coin_news(http: Http, query: str, ttl: float = 600, *, lang: str = "en") -> list[NewsItem]:
+async def google_coin_news(http: Http, query: str, ttl: float = 60, *, lang: str = "en") -> list[NewsItem]:
     """Google News по запросу за сутки; издание берём из хвоста заголовка «… - CoinDesk»."""
     url = f"https://news.google.com/rss/search?q={quote_plus(query)}+when:1d&{GOOGLE_LANG[lang]}"
     items = parse_feed(await http.get_text(url, headers=FEED_HEADERS, ttl=ttl), "Google News")
@@ -222,8 +255,8 @@ def _google_query(asset: Asset | None, suffix: str) -> str:
 @source("google_news", "Google News (EN)", category=Category.NEWS, scope=Scope.ANY, homepage="https://news.google.com")
 async def google_news(ctx: Ctx):
     q = _google_query(ctx.asset, "crypto")
-    url = f"https://news.google.com/rss/search?q={quote_plus(q)}+when:2d&hl=en-US&gl=US&ceid=US:en"
-    items = parse_feed(await ctx.http.get_text(url, ttl=600), "Google News")
+    url = f"https://news.google.com/rss/search?q={quote_plus(q)}+when:3d&hl=en-US&gl=US&ceid=US:en"
+    items = parse_feed(await ctx.http.get_text(url, ttl=60), "Google News")
     return relevant(items, None)
 
 
@@ -236,8 +269,8 @@ async def google_news(ctx: Ctx):
 )
 async def google_news_ru(ctx: Ctx):
     q = _google_query(ctx.asset, "криптовалюта")
-    url = f"https://news.google.com/rss/search?q={quote_plus(q)}+when:2d&hl=ru&gl=RU&ceid=RU:ru"
-    items = parse_feed(await ctx.http.get_text(url, ttl=600), "Google Новости")
+    url = f"https://news.google.com/rss/search?q={quote_plus(q)}+when:3d&hl=ru&gl=RU&ceid=RU:ru"
+    items = parse_feed(await ctx.http.get_text(url, ttl=60), "Google Новости")
     return relevant(items, None)
 
 
