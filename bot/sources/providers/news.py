@@ -451,6 +451,32 @@ def _tree_symbols(row: dict) -> set[str]:
     return syms
 
 
+async def _tree_rows(http: Http, *, limit: int = 25, ttl: float = 45) -> list[dict]:
+    rows = await http.get_json("https://news.treeofalpha.com/api/news", {"limit": limit}, ttl=ttl)
+    if not isinstance(rows, list):
+        raise NoData("нет новостей")
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def _tree_item(r: dict, now: datetime) -> NewsItem | None:
+    title = clean(r.get("en") or r.get("title"))
+    url = str(r.get("url") or "").strip()
+    if not title or not url:
+        return None
+    ts = num(r.get("time"))
+    pub = datetime.fromtimestamp(ts / 1000 if ts and ts > 1e11 else ts, UTC) if ts and ts > 0 else None
+    if pub is not None and now - pub > MAX_AGE:
+        return None
+    src = str(r.get("sourceName") or r.get("source") or "TreeNews").strip()
+    return NewsItem(title=title, url=url, published=pub, source=src)
+
+
+async def tree_news_items(http: Http, *, limit: int = 25, ttl: float = 45) -> list[NewsItem]:
+    """Свежие новости и посты Tree of Alpha (для слежки за новостями)."""
+    now = datetime.now(UTC)
+    return [item for r in await _tree_rows(http, limit=limit, ttl=ttl) if (item := _tree_item(r, now)) is not None]
+
+
 @source(
     "tree_of_alpha",
     "Tree of Alpha",
@@ -460,30 +486,20 @@ def _tree_symbols(row: dict) -> set[str]:
     note="оперативный агрегатор новостей и постов",
 )
 async def tree_of_alpha(ctx: Ctx):
-    rows = await ctx.http.get_json("https://news.treeofalpha.com/api/news", {"limit": 25}, ttl=180)
-    if not isinstance(rows, list):
-        raise NoData("нет новостей")
+    rows = await _tree_rows(ctx.http, limit=25, ttl=45)
     sym = ctx.asset.symbol.upper() if (ctx.asset and ctx.asset.symbol) else None
     pat = mention_re(ctx.asset) if ctx.asset is not None else None
     now = datetime.now(UTC)
     items: list[NewsItem] = []
     for r in rows:
-        if not isinstance(r, dict):
-            continue
-        title = clean(r.get("en") or r.get("title"))
-        url = str(r.get("url") or "").strip()
-        if not title or not url:
-            continue
-        ts = num(r.get("time"))
-        pub = datetime.fromtimestamp(ts / 1000 if ts and ts > 1e11 else ts, UTC) if ts and ts > 0 else None
-        if pub is not None and now - pub > MAX_AGE:
+        item = _tree_item(r, now)
+        if item is None:
             continue
         if ctx.asset is not None:
-            matched = bool(sym and sym in _tree_symbols(r)) or bool(pat and pat.search(title))
+            matched = bool(sym and sym in _tree_symbols(r)) or bool(pat and pat.search(item.title))
             if not matched:
                 continue
-        src = str(r.get("sourceName") or r.get("source") or "TreeNews").strip()
-        items.append(NewsItem(title=title, url=url, published=pub, source=src))
+        items.append(item)
     if not items:
         raise NoData("нет свежих новостей")
     return items[:5]
