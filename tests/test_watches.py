@@ -157,3 +157,39 @@ async def test_watcher_triggers_contract_and_metric_watches(registry):
         assert await db.active_watches() == []
     finally:
         await db.close()
+
+
+async def test_price_service_batch_binance_and_health(registry):
+    from bot.sources.health import Health
+
+    reg = Registry()
+    for sid in ("binance", "bybit"):
+        reg.add(registry.get(sid))
+
+    http = (
+        FakeHttp()
+        .add(
+            "api.binance.com/api/v3/ticker/price",
+            [{"symbol": "BTCUSDT", "price": "95000.5"}, {"symbol": "ETHUSDT", "price": "3200.1"}],
+        )
+        .add(
+            "api.bybit.com/v5/market/tickers",
+            {"result": {"list": [{"symbol": "RAREXUSDT", "lastPrice": "1.25"}]}},
+        )
+    )
+    health = Health(auth_limit=2)
+    prices = PriceService(http, reg, health=health)
+    got = await prices.many({"BTC", "ETH", "RAREX"})
+    assert got == {"BTC": pytest.approx(95000.5), "ETH": pytest.approx(3200.1), "RAREX": pytest.approx(1.25)}
+    assert sum(1 for _, u, _ in http.calls if "ticker/price" in u) == 1
+    assert not any("ticker/24hr" in u and (p or {}).get("symbol") in ("BTCUSDT", "ETHUSDT") for _, u, p in http.calls)
+
+    # Если Binance на паузе — сразу идём в Bybit без ожидания таймаута Binance
+    health.record([("binance", "HTTP 403"), ("binance", "HTTP 403")])
+    assert health.is_paused("binance")
+    calls_before = len(http.calls)
+    got2 = await prices.many({"RAREX"})
+    assert got2 == {"RAREX": pytest.approx(1.25)}
+    new_urls = [u for _, u, _ in http.calls[calls_before:]]
+    assert not any("api.binance.com" in u for u in new_urls)
+    assert any("api.bybit.com" in u for u in new_urls)
