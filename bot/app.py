@@ -304,7 +304,9 @@ async def main(*, mode_override: str | None = None) -> None:
             [
                 asyncio.create_task(Watcher(bot, svc.db, svc.prices, settings.watch_interval).run()),
                 asyncio.create_task(
-                    NewsWatcher(bot, svc.db, svc.http, svc.prices, interval=settings.news_watch_interval).run()
+                    NewsWatcher(
+                        bot, svc.db, svc.http, svc.prices, llm=svc.llm, interval=settings.news_watch_interval
+                    ).run()
                 ),
                 asyncio.create_task(
                     DexWatcher(

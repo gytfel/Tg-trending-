@@ -5,7 +5,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from bot.db import Database
-from bot.services.newswatch import Listing, NewsWatcher, Story, render_listings, same_story, tokens
+from bot.services.newswatch import (
+    Listing,
+    NewsWatcher,
+    Story,
+    format_summary,
+    render_listings,
+    same_story,
+    tokens,
+)
 from bot.services.watches import ALL_LISTINGS
 from bot.sources.base import Asset, NewsItem
 from tests.conftest import FakeHttp
@@ -161,3 +169,85 @@ async def test_price_watcher_ignores_news_watches(db):
     await db.add_watch(1, ALL_LISTINGS, "listings", 0, None)
     await db.add_watch(1, "SOL", "news", 0, None)
     assert await Watcher(Bot(), db, Prices()).tick() == 0 and Prices.asked == set()  # type: ignore[arg-type]
+
+
+def test_format_summary_normalizes_escapes_and_clips():
+    raw = (
+        "**Суть:** <SEC> одобрила SOL & ETF " + "слово " * 50 + "\n"
+        "## **Влияние:** 🟢 позитив — ждём притока ликвидности\n"
+        "---\n"
+        "лишняя строка 3\n"
+        "лишняя строка 4"
+    )
+    out = format_summary(raw)
+    assert_tg_html(out)
+    lines = out.splitlines()
+    assert len(lines) == 3
+    assert lines[0].startswith("<b>Суть:</b> &lt;SEC&gt; одобрила SOL &amp; ETF") and lines[0].endswith("…")
+    assert lines[1] == "<b>Влияние:</b> 🟢 позитив — ждём притока ликвидности"
+    assert "лишняя строка 4" not in out
+
+
+async def test_news_tick_includes_ai_summary_and_caches_per_story(db):
+    class FakeLLM:
+        enabled = True
+
+        def __init__(self):
+            self.calls: list[tuple[str, list[str], str]] = []
+
+        async def summarize_news(self, symbol, titles, price="", *, timeout=12.0):
+            self.calls.append((symbol, titles, price))
+            return "Суть: SEC одобрила спотовый ETF на SOL.\nВлияние: 🟢 позитив — возможен всплеск объёмов."
+
+    class FakePrices:
+        async def price(self, symbol):
+            return 142.3
+
+    feeds = (
+        FakeHttp()
+        .add("cointelegraph.com/rss", rss(("Solana ETF approved by SEC after long wait", "https://ct/1")))
+        .add("decrypt.co/feed", rss(("SEC approves Solana ETF after a long wait", "https://dc/1")))
+        .add("news.google.com/rss/search", rss())
+    )
+    bot = Bot()
+    llm = FakeLLM()
+    await db.add_watch(42, "SOL", "news", 0, None)
+    await db.add_watch(43, "SOL", "news", 0, None)
+    w = NewsWatcher(bot, db, feeds, FakePrices(), llm=llm, resolver=resolver)
+    assert await w.tick() == 2
+    assert len(llm.calls) == 1
+    assert llm.calls[0][0] == "SOL" and len(llm.calls[0][1]) == 2 and "$142.30" in llm.calls[0][2]
+    for _, text in bot.sent:
+        assert_tg_html(text)
+        assert "<b>Суть:</b> SEC одобрила спотовый ETF на SOL." in text
+        assert "<b>Влияние:</b> 🟢 позитив" in text
+        assert "Solana ETF approved by SEC" in text
+
+
+async def test_news_tick_falls_back_when_ai_fails(db):
+    class BrokenLLM:
+        enabled = True
+
+        def __init__(self):
+            self.calls = 0
+
+        async def summarize_news(self, symbol, titles, price="", *, timeout=12.0):
+            self.calls += 1
+            raise RuntimeError("boom")
+
+    feeds = (
+        FakeHttp()
+        .add("cointelegraph.com/rss", rss(("Solana ETF approved by SEC after long wait", "https://ct/1")))
+        .add("decrypt.co/feed", rss(("SEC approves Solana ETF after a long wait", "https://dc/1")))
+        .add("news.google.com/rss/search", rss())
+    )
+    bot = Bot()
+    llm = BrokenLLM()
+    await db.add_watch(42, "SOL", "news", 0, None)
+    await db.add_watch(43, "SOL", "news", 0, None)
+    w = NewsWatcher(bot, db, feeds, llm=llm, resolver=resolver)
+    assert await w.tick() == 2
+    assert llm.calls == 1
+    for _, text in bot.sent:
+        assert_tg_html(text)
+        assert "Solana ETF approved by SEC" in text and "<b>Суть:</b>" not in text

@@ -42,6 +42,7 @@ from bot.sources.resolver import resolve_symbol
 if TYPE_CHECKING:
     from aiogram import Bot
 
+    from bot.services.llm import LLM
     from bot.services.prices import PriceService
 
 log = logging.getLogger(__name__)
@@ -157,15 +158,20 @@ class NewsWatcher:
         http: Http,
         prices: PriceService | None = None,
         *,
+        llm: LLM | None = None,
+        summary_timeout: float = 12.0,
         interval: float = 300,
         resolver: Callable[[Http, str], Awaitable[Asset]] = resolve_symbol,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.bot, self.db, self.http, self.prices = bot, db, http, prices
+        self.llm = llm
+        self.summary_timeout = summary_timeout
         self.interval = interval
         self.resolver = resolver
         self.now = now
         self.stories: dict[str, list[Story]] = {}
+        self._summaries: dict[str, str] = {}
         self._assets: dict[str, Asset] = {}
         self._venues: dict[str, dict[str, float | None]] = {}
         self._missing: dict[tuple[str, str], int] = {}
@@ -286,7 +292,31 @@ class NewsWatcher:
             match.items.append(n)
             match.seen.add(ikey)
         cutoff = self.now() - KEEP
-        self.stories[sym] = [st for st in stories if st.time >= cutoff]
+        kept = [st for st in stories if st.time >= cutoff]
+        for st in stories:
+            if st not in kept:
+                self._summaries.pop(st.key, None)
+        self.stories[sym] = kept
+
+    async def _summarize(self, st: Story, price: float | None, failed: set[str]) -> str | None:
+        """Одна ИИ-выжимка на историю: кешируется для всех подписчиков и не ломает отправку при сбое."""
+        if st.key in self._summaries:
+            return self._summaries[st.key]
+        if st.key in failed or self.llm is None or not self.llm.enabled:
+            return None
+        titles = list(dict.fromkeys(n.title for n in st.items if n.title))
+        price_str = fmt_price(price) if price else ""
+        try:
+            raw = await self.llm.summarize_news(st.symbol, titles, price_str, timeout=self.summary_timeout)
+        except Exception:  # noqa: BLE001 — сбой ИИ не должен останавливать новостной алерт
+            log.exception("news summary failed for %s", st.symbol)
+            raw = None
+        formatted = format_summary(raw) if raw else ""
+        if formatted:
+            self._summaries[st.key] = formatted
+            return formatted
+        failed.add(st.key)
+        return None
 
     async def _news(self, watches: list[Watch]) -> int:
         symbols = sorted({w.symbol for w in watches})[:MAX_COINS]
@@ -308,6 +338,7 @@ class NewsWatcher:
             self.absorb(sym, fresh, coin)
 
         sent = 0
+        failed_summaries: set[str] = set()
         since = (now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
         for w in watches:
             created = _created(w)
@@ -322,7 +353,8 @@ class NewsWatcher:
                 if not await self.db.add_alert(w.user_id, f"news:{st.key}", w.symbol):
                     continue
                 price = await self.prices.price(w.symbol) if self.prices else None
-                sent += await self._send(w, render_story(st, price), w.id, w.symbol)
+                summary = await self._summarize(st, price, failed_summaries)
+                sent += await self._send(w, render_story(st, price, summary), w.id, w.symbol)
         return sent
 
     # -- отправка ------------------------------------------------------------------------------------
@@ -344,7 +376,34 @@ class NewsWatcher:
 # --- тексты -------------------------------------------------------------------------------------------
 
 
-def render_story(st: Story, price: float | None) -> str:
+_LABEL_RE = re.compile(r"^(Суть|Влияние)\s*:\s*", re.I)
+
+
+def format_summary(raw: str) -> str:
+    """Нормализует короткую ИИ-выжимку новости в валидный Telegram HTML."""
+    out: list[str] = []
+    for line in raw.splitlines():
+        cleaned = re.sub(r"[*_`]+", "", line).strip()
+        cleaned = re.sub(r"^#{1,6}\s*", "", cleaned)
+        if not cleaned or re.fullmatch(r"-{3,}", cleaned):
+            continue
+        if m := _LABEL_RE.match(cleaned):
+            label = m.group(1).capitalize()
+            body = cleaned[m.end() :].strip()
+            if body:
+                if len(body) > 220:
+                    body = body[:217].rsplit(" ", 1)[0] + "…"
+                out.append(f"<b>{label}:</b> {esc(body)}")
+        else:
+            if len(cleaned) > 220:
+                cleaned = cleaned[:217].rsplit(" ", 1)[0] + "…"
+            out.append(esc(cleaned))
+        if len(out) >= 3:
+            break
+    return "\n".join(out)
+
+
+def render_story(st: Story, price: float | None, summary: str | None = None) -> str:
     lead = st.lead
     title = esc(lead.title if len(lead.title) <= 200 else lead.title[:197] + "…")
     link = f'<a href="{esc_attr(lead.url)}">{title}</a>' if lead.url else title
@@ -355,8 +414,10 @@ def render_story(st: Story, price: float | None) -> str:
     lines = [
         f"📰 <b>{esc(st.symbol)} — важная новость</b>",
         f"«{link}»",
-        f"{who}{count}" + (f" · {when} назад" if when else ""),
     ]
+    if summary:
+        lines.append(f"\n{summary}\n")
+    lines.append(f"{who}{count}" + (f" · {when} назад" if when else ""))
     if price:
         lines.append(f"Цена {esc(st.symbol)}: <b>{fmt_price(price)}</b>")
     return "\n".join(lines)

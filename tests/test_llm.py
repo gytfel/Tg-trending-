@@ -246,12 +246,38 @@ def test_to_html():
 
 
 def test_prompts_require_clean_russian_and_exact_names():
-    from bot.services.llm import CHART_PROMPT, SYSTEM_PROMPT
+    from bot.services.llm import CHART_PROMPT, NEWS_ALERT_PROMPT, SYSTEM_PROMPT
     from bot.services.swarm import AGENT_SYSTEM
 
     assert "кальки" in SYSTEM_PROMPT and "не искажай" in SYSTEM_PROMPT.lower()
     assert "кальки" in CHART_PROMPT and "точно" in CHART_PROMPT
     assert "кальки" in AGENT_SYSTEM and "точно" in AGENT_SYSTEM
+    assert "кальки" in NEWS_ALERT_PROMPT and "Суть:" in NEWS_ALERT_PROMPT and "Влияние:" in NEWS_ALERT_PROMPT
+
+
+async def test_summarize_news_success_disabled_and_timeout():
+    import asyncio
+
+    hub = RecordingHub(reply="Суть: листинг.\nВлияние: 🟢 рост волатильности.")
+    llm = LLM(hub, "claude-opus-5-5", "medium", "Trending")
+    out = await llm.summarize_news("SOL", ["Headline 1", "Headline 2"], "$142.30")
+    assert out == "Суть: листинг.\nВлияние: 🟢 рост волатильности."
+    _, system, prompt, kw = hub.calls[0]
+    assert "новостной аналитик" in system and "Trending" in system
+    assert "Headline 1" in prompt and "Headline 2" in prompt and "$142.30" in prompt
+    assert kw["max_tokens"] == 400
+
+    assert await LLM(AIHub({}), "claude-opus-5-5", "medium", "T").summarize_news("SOL", ["H"]) is None
+
+    class SlowHub(AIHub):
+        def __init__(self):
+            super().__init__({"ANTHROPIC_API_KEY": "k"})
+
+        async def complete(self, ref, system, prompt, **kw):
+            await asyncio.sleep(0.5)
+            return "late"
+
+    assert await LLM(SlowHub(), "claude-opus-5-5", "medium", "T").summarize_news("SOL", ["H"], timeout=0.05) is None
 
 
 # --- поток: текст по мере генерации --------------------------------------------------------------
