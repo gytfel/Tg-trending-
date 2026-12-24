@@ -2,11 +2,10 @@
 
 import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
-from aiogram.methods import SendMessageDraft, SendRichMessageDraft
-from aiogram.types import InputRichMessage
+from aiogram.methods import SendMessageDraft
 
 from bot.handlers import draft as tg_draft
-from bot.handlers.draft import Draft, DraftUnavailable, RichDraftUnavailable, to_rich_html
+from bot.handlers.draft import Draft, DraftUnavailable
 from bot.handlers.live import LiveAnswer
 from bot.handlers.streaming import draft_frames
 from bot.handlers.thinking import ThinkingMessage
@@ -35,28 +34,8 @@ class Bot:
         return True
 
 
-class RichBot(Bot):
-    def __init__(self, error=None, rich_error=None):
-        super().__init__(error=error)
-        self.rich_calls: list[dict] = []
-        self.rich_error = rich_error
-
-    async def send_rich_message_draft(self, **kw):
-        if self.rich_error is not None:
-            raise self.rich_error
-        self.rich_calls.append(kw)
-        return True
-
-
 def bad_request():
     return TelegramBadRequest(SendMessageDraft(chat_id=1, draft_id=1, text="x"), "Bad Request: method not found")
-
-
-def rich_bad_request():
-    return TelegramBadRequest(
-        SendRichMessageDraft(chat_id=1, draft_id=1, rich_message=InputRichMessage(html="x")),
-        "Bad Request: method not found",
-    )
 
 
 async def test_draft_keeps_one_id():
@@ -104,8 +83,7 @@ async def test_thinking_lives_in_draft():
     clock = Clock()
     t = await ThinkingMessage.start(chat, draft=d, interval=60, min_gap=0, clock=clock)
     try:
-        assert not tg_draft.rich_drafts_available() and tg_draft.drafts_available()
-        assert t.draft is d and not t._use_rich and t.message is None and chat.log == []
+        assert t.draft is d and t.message is None and chat.log == []  # сообщения нет — только черновик
         clock.t += 5
         t._frame += 1
         await t._flush(force=True)
@@ -115,50 +93,6 @@ async def test_thinking_lives_in_draft():
         ]
     finally:
         await t.close()
-
-
-def test_to_rich_html_preserves_pre_newlines():
-    src = "<b>Заголовок</b>\nстрока\n<pre><code>a = 1\nb = 2</code></pre>\nконец"
-    assert to_rich_html(src) == "<b>Заголовок</b><br>строка<br><pre><code>a = 1\nb = 2</code></pre><br>конец"
-
-
-async def test_rich_draft_stays_rich_across_thinking_and_answer():
-    bot = RichBot()
-    d = Draft(bot, 42)
-    chat = Msg([], "chat")
-    clock = Clock()
-    t = await ThinkingMessage.start(chat, draft=d, interval=60, min_gap=0, clock=clock)
-    try:
-        assert t._use_rich and d._rich_mode
-        await d.show("BTC <b>держится</b>\nу $100K")
-        assert bot.calls == []  # обычный sendMessageDraft не смешивается на том же draft_id
-        assert [c["rich_message"].html for c in bot.rich_calls] == [
-            "<tg-thinking>Думаю.</tg-thinking><footer>⏱ 0 с</footer>",
-            "BTC <b>держится</b><br>у $100K",
-        ]
-        assert {c["draft_id"] for c in bot.rich_calls} == {d.draft_id}
-        # отказ сервера посередине — выключаем только rich, дальше идёт обычный sendMessageDraft
-        bot.rich_error = rich_bad_request()
-        await d.show("продолжение\nтекста")
-        assert not tg_draft.rich_drafts_available() and tg_draft.drafts_available()
-        assert not d._rich_mode
-        assert [c["text"] for c in bot.calls] == ["продолжение\nтекста"]
-    finally:
-        await t.close()
-
-
-async def test_rich_draft_flood_control_keeps_rich_enabled():
-    err = TelegramRetryAfter(
-        SendRichMessageDraft(chat_id=1, draft_id=1, rich_message=InputRichMessage(html="x")),
-        "Flood",
-        retry_after=3,
-    )
-    with pytest.raises(TelegramRetryAfter):
-        await Draft(RichBot(rich_error=err), 42).show_rich("<tg-thinking>x</tg-thinking>")
-    assert tg_draft.rich_drafts_available()
-    with pytest.raises(RichDraftUnavailable):
-        await Draft(RichBot(rich_error=rich_bad_request()), 42).show_rich("<tg-thinking>x</tg-thinking>")
-    assert not tg_draft.rich_drafts_available() and tg_draft.drafts_available()
 
 
 async def test_thinking_falls_back_to_message_when_drafts_refused():
