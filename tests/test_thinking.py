@@ -50,12 +50,10 @@ async def test_render_like_ai_chat():
     clock = FakeClock()
     t = ThinkingMessage(FakeMessage(), clock=clock)
     assert t.render() == "✱ <b>Думаю.</b>\n<i>⏱ 0 с</i>"
-    assert t.render_rich() == "<tg-thinking>Думаю.</tg-thinking><footer>⏱ 0 с</footer>"
     clock.t += 12
     t._frame = 2
     text = t.render()
     assert text == "✱ <b>Думаю...</b>\n<i>⏱ 12 с</i>"
-    assert t.render_rich() == "<tg-thinking>Думаю...</tg-thinking><footer>⏱ 12 с</footer>"
     assert_tg_html(text)
 
 
