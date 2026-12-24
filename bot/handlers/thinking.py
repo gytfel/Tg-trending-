@@ -18,7 +18,7 @@ from collections.abc import Callable
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 from aiogram.types import Message
 
-from bot.handlers.draft import Draft, DraftUnavailable
+from bot.handlers.draft import Draft, DraftUnavailable, RichDraftUnavailable
 from bot.services.progress import Progress
 
 log = logging.getLogger(__name__)
@@ -37,6 +37,7 @@ class ThinkingMessage(Progress):
         super().__init__()
         self.message = message
         self.draft = draft
+        self._use_rich = False
         self.interval = interval
         self.min_gap = min_gap
         self.clock = clock
@@ -57,10 +58,19 @@ class ThinkingMessage(Progress):
         self = cls(**kwargs)
         text = self.render()
         if draft is not None:
+            rich = self.render_rich()
             try:
-                await draft.show(text)
+                await draft.show_rich(rich)
                 self.draft = draft
-            except (DraftUnavailable, TelegramRetryAfter):
+                self._use_rich = True
+                text = rich
+            except RichDraftUnavailable:
+                try:
+                    await draft.show(text)
+                    self.draft = draft
+                except (DraftUnavailable, TelegramRetryAfter):
+                    self.draft = None
+            except TelegramRetryAfter:
                 self.draft = None
         if self.draft is None:
             self.message = await (chat.reply(text) if reply else chat.answer(text))
@@ -76,6 +86,12 @@ class ThinkingMessage(Progress):
         seconds = int(max(0.0, self.clock() - self._t0) + 0.05)
         return f"✱ <b>Думаю{dots}</b>\n<i>⏱ {seconds} с</i>"
 
+    def render_rich(self) -> str:
+        """Rich-черновик Telegram: нативный приглушённый <tg-thinking> и мелкий <footer>."""
+        dots = "." * (self._frame % 3 + 1)
+        seconds = int(max(0.0, self.clock() - self._t0) + 0.05)
+        return f"<tg-thinking>Думаю{dots}</tg-thinking><footer>⏱ {seconds} с</footer>"
+
     # -- отправка -------------------------------------------------------------------------
 
     async def changed(self) -> None:
@@ -90,11 +106,18 @@ class ThinkingMessage(Progress):
             now = self.clock()
             if now < self._cooldown_until or (not force and now - self._last_edit < self.min_gap):
                 return  # покажем на следующем тике
-            text = self.render()
+            text = self.render_rich() if (self.draft is not None and self._use_rich) else self.render()
             if text == self._last_text:
                 return
             try:
-                if self.draft is not None:
+                if self.draft is not None and self._use_rich:
+                    try:
+                        await self.draft.show_rich(text)
+                    except RichDraftUnavailable:
+                        self._use_rich = False
+                        text = self.render()
+                        await self.draft.show(text)
+                elif self.draft is not None:
                     await self.draft.show(text)
                 else:
                     await self.message.edit_text(text)

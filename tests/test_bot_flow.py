@@ -24,6 +24,7 @@ from aiogram.methods import (
     SendMessage,
     SendMessageDraft,
     SendPhoto,
+    SendRichMessageDraft,
 )
 from aiogram.types import (
     CallbackQuery,
@@ -69,7 +70,7 @@ class FakeSession(BaseSession):
 
     async def make_request(self, bot, method, timeout=None):
         self.requests.append(method)
-        if isinstance(method, SendMessageDraft) and not self.drafts_supported:
+        if isinstance(method, (SendMessageDraft, SendRichMessageDraft)) and not self.drafts_supported:
             raise TelegramBadRequest(method, "Bad Request: method not found")
         text = getattr(method, "text", None) or ""
         if not self.custom_emoji_allowed and "<tg-emoji" in text:
@@ -136,6 +137,9 @@ class FakeSession(BaseSession):
 
     def drafts(self) -> list[SendMessageDraft]:
         return [r for r in self.requests if isinstance(r, SendMessageDraft)]
+
+    def rich_drafts(self) -> list[SendRichMessageDraft]:
+        return [r for r in self.requests if isinstance(r, SendRichMessageDraft)]
 
     def buttons(self, req=None) -> list[str]:
         req = req or self.last()
@@ -831,9 +835,11 @@ async def test_draft_thinking_then_card_text_typed_in_draft(registry, dispatcher
     session, feed, svc = await draft_env(registry, dispatcher)
     try:
         await feed(msg("разбери BTC"))
+        rich = session.rich_drafts()
         drafts = session.drafts()
-        assert drafts[0].text.startswith("✱ <b>Думаю") and drafts[0].chat_id == UID
-        assert len({d.draft_id for d in drafts}) == 1  # один id — Telegram анимирует переходы
+        assert rich[0].rich_message.html.startswith("<tg-thinking>Думаю")
+        assert "<footer>⏱ " in rich[0].rich_message.html and rich[0].chat_id == UID
+        assert len({d.draft_id for d in [*rich, *drafts]}) == 1  # один id — Telegram анимирует переходы
         # «Думаю…» — в черновике, отдельного сообщения нет
         assert not any(t.startswith("✱ <b>Думаю") for t in session.texts())
         typed = [d.text for d in drafts if not d.text.startswith("✱ <b>Думаю")]
@@ -844,7 +850,7 @@ async def test_draft_thinking_then_card_text_typed_in_draft(registry, dispatcher
         assert len(photos) == 1 and session.requests[-1] is photos[0]
         photo = photos[0]
         assert "<b>Bitcoin $100" in photo.caption and photo.caption.startswith(typed[-1].rstrip()[:50])
-        assert session.requests.index(photo) > max(session.requests.index(d) for d in drafts)
+        assert session.requests.index(photo) > max(session.requests.index(d) for d in [*rich, *drafts])
         assert "📋 Подробно" in session.buttons(photo) and "🔔 Следить за BTC" in session.buttons(photo)
         assert not any(isinstance(r, SendMessage) for r in session.requests)  # никаких лишних сообщений
         await feed(cb("rp:details", message_id=max(svc.reports)[1]))  # кнопки под картинкой работают
@@ -914,8 +920,8 @@ async def test_drafts_unsupported_fall_back_to_edits(registry, dispatcher):
     session.drafts_supported = False
     try:
         await feed(msg("разбери BTC"))
-        assert len(session.drafts()) == 1  # одна попытка — дальше бот помнит, что нельзя
-        assert not tg_draft.drafts_available()
+        assert len(session.rich_drafts()) == 1 and len(session.drafts()) == 1  # по одной попытке каждого метода
+        assert not tg_draft.rich_drafts_available() and not tg_draft.drafts_available()
         thinking = [r for r in session.requests if isinstance(r, SendMessage)][0]
         assert thinking.text.startswith("✱ <b>Думаю")  # «Думаю…» обычным сообщением
         photo = [r for r in session.requests if isinstance(r, SendPhoto)][-1]
@@ -923,7 +929,7 @@ async def test_drafts_unsupported_fall_back_to_edits(registry, dispatcher):
         assert photo.caption.endswith("▍") and edits and edits[-1].reply_markup is not None
         before = len(session.requests)
         await feed(msg("разбери BTC"))
-        assert len(session.drafts()) == 1 and len(session.requests) > before  # второй раз даже не пробует
+        assert len(session.rich_drafts()) == 1 and len(session.drafts()) == 1 and len(session.requests) > before
     finally:
         await svc.db.close()
 
