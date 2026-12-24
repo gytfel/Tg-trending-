@@ -49,11 +49,11 @@ async def test_progress_base_records_steps():
 async def test_render_like_ai_chat():
     clock = FakeClock()
     t = ThinkingMessage(FakeMessage(), clock=clock)
-    assert t.render() == "✱ <b>Думаю.</b>\n⏱ 0 с"
+    assert t.render() == "✱ <b>Думаю.</b>\n<i>⏱ 0 с</i>"
     clock.t += 12
     t._frame = 2
     text = t.render()
-    assert text == "✱ <b>Думаю...</b>\n⏱ 12 с"
+    assert text == "✱ <b>Думаю...</b>\n<i>⏱ 12 с</i>"
     assert_tg_html(text)
 
 
@@ -75,7 +75,7 @@ async def test_edits_only_when_timer_changes():
     clock.t += 1.1
     t._frame += 1
     await t._flush(force=True)  # так делает тикер: точки и секунды
-    assert len(msg.edits) == 2 and msg.edits[-1] == "✱ <b>Думаю..</b>\n⏱ 1 с"
+    assert len(msg.edits) == 2 and msg.edits[-1] == "✱ <b>Думаю..</b>\n<i>⏱ 1 с</i>"
 
 
 async def test_flood_control_pauses_edits():
@@ -94,7 +94,7 @@ async def test_flood_control_pauses_edits():
 async def test_start_animates_and_close_stops():
     chat = FakeMessage()
     t = await ThinkingMessage.start(chat, interval=0.02, min_gap=0)
-    assert chat.edits[0] == "✱ <b>Думаю.</b>\n⏱ 0 с"
+    assert chat.edits[0] == "✱ <b>Думаю.</b>\n<i>⏱ 0 с</i>"
     await asyncio.sleep(0.07)
     await t.close()
     frames = len(chat.edits)
@@ -102,3 +102,39 @@ async def test_start_animates_and_close_stops():
     await asyncio.sleep(0.05)
     await t.step("🔎", "после закрытия")
     assert len(chat.edits) == frames  # после close() сообщение больше не трогаем
+
+
+async def test_tick_aligns_to_start_time_without_drift(monkeypatch):
+    clock, msg = FakeClock(), FakeMessage()
+    t = ThinkingMessage(msg, interval=1.0, min_gap=0, clock=clock)
+    sleeps: list[float] = []
+    # 1) раннее пробуждение на 8 мс — всё равно показывает 1 с, а не повторяет 0 с; HTTP идёт 0.3 с
+    # 2) запрос завис на 1.4 с (до 3.4 с) — следующий тик ждёт 4.0 с (0.6 с) без пачки догоняющих правок
+    plan = [(0.992, 0.3), (1.0, 1.4), (1.0, 0.0)]
+
+    async def fake_sleep(delay):
+        sleeps.append(round(delay, 3))
+        wake, _ = plan[len(sleeps) - 1]
+        if len(sleeps) == 1:
+            clock.t += wake  # раннее пробуждение вместо полных 1.0 с
+        else:
+            clock.t += delay
+
+    orig_flush = t._flush
+
+    async def slow_flush(force=False):
+        await orig_flush(force=force)
+        _, latency = plan[len(sleeps) - 1]
+        clock.t += latency
+        if len(sleeps) >= len(plan):
+            t._closed = True
+
+    monkeypatch.setattr("bot.handlers.thinking.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr(t, "_flush", slow_flush)
+    await t._tick()
+    assert sleeps == [1.0, 0.708, 0.6]
+    assert msg.edits == [
+        "✱ <b>Думаю..</b>\n<i>⏱ 1 с</i>",
+        "✱ <b>Думаю...</b>\n<i>⏱ 2 с</i>",
+        "✱ <b>Думаю.</b>\n<i>⏱ 4 с</i>",
+    ]
