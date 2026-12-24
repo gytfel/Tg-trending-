@@ -46,8 +46,15 @@ class ThinkingMessage(Progress):
         self._last_text: str | None = None
         self._last_edit = 0.0
         self._cooldown_until = 0.0
+        self._lead = 0.0  # оценка половины RTT отправки, чтобы цифра приходила ближе к целой секунде
         self._closed = False
         self._ticker: asyncio.Task | None = None
+
+    def _update_lead(self, rtt: float) -> None:
+        if self.interval < 0.5 or rtt <= 0:
+            return
+        sample = min(0.15, rtt / 2)
+        self._lead = sample if self._lead == 0.0 else (0.8 * self._lead + 0.2 * sample)
 
     @classmethod
     async def start(
@@ -56,6 +63,7 @@ class ThinkingMessage(Progress):
         """reply=True — ответом на сообщение пользователя (в группах); draft — черновиком (в личке)."""
         self = cls(**kwargs)
         text = self.render()
+        t_send = self.clock()
         if draft is not None:
             try:
                 await draft.show(text)
@@ -63,8 +71,12 @@ class ThinkingMessage(Progress):
             except (DraftUnavailable, TelegramRetryAfter):
                 self.draft = None
         if self.draft is None:
+            t_send = self.clock()
             self.message = await (chat.reply(text) if reply else chat.answer(text))
-        self._last_text, self._last_edit = text, self.clock()
+        now = self.clock()
+        self._t0 = now  # отсчёт от момента, когда «0 с» реально ушло в Telegram
+        self._update_lead(now - t_send)
+        self._last_text, self._last_edit = text, now
         self._ticker = asyncio.create_task(self._tick())
         return self
 
@@ -73,12 +85,15 @@ class ThinkingMessage(Progress):
     def render(self) -> str:
         """Как у ИИ-чатов: «Думаю…» с бегущими точками и приглушённый таймер."""
         dots = "." * (self._frame % 3 + 1)
-        seconds = int(max(0.0, self.clock() - self._t0) + 0.05)
+        seconds = int(max(0.0, self.clock() - self._t0 + self._lead) + 0.05)
         return f"✱ <b>Думаю{dots}</b>\n<i>⏱ {seconds} с</i>"
 
     # -- отправка -------------------------------------------------------------------------
 
     async def changed(self) -> None:
+        # Шаги в чат не выводятся — пока работает тикер, он сам обновляет таймер без гонки и тормозов сбора данных
+        if self._ticker is not None:
+            return
         await self._flush()
 
     async def _flush(self, force: bool = False) -> None:
@@ -93,6 +108,7 @@ class ThinkingMessage(Progress):
             text = self.render()
             if text == self._last_text:
                 return
+            t_send = self.clock()
             try:
                 if self.draft is not None:
                     await self.draft.show(text)
@@ -106,12 +122,14 @@ class ThinkingMessage(Progress):
                 return
             except TelegramBadRequest as e:
                 log.debug("thinking: edit failed: %s", e)
-            self._last_text, self._last_edit = text, self.clock()
+            done = self.clock()
+            self._update_lead(done - t_send)
+            self._last_text, self._last_edit = text, done
 
     async def _tick(self) -> None:
         step = 1
         while not self._closed:
-            wait = self._t0 + step * self.interval - self.clock()
+            wait = self._t0 + step * self.interval - self._lead - self.clock()
             if wait > 0:
                 await asyncio.sleep(wait)
             if self._closed:
@@ -121,7 +139,7 @@ class ThinkingMessage(Progress):
                 await self._flush(force=True)
             except Exception:  # noqa: BLE001 — анимация не должна ронять разбор
                 log.debug("thinking tick failed", exc_info=True)
-            step = max(step + 1, int(max(0.0, self.clock() - self._t0) / self.interval) + 1)
+            step = max(step + 1, int(max(0.0, self.clock() - self._t0 + self._lead) / self.interval) + 1)
 
     async def close(self) -> None:
         """Останавливает анимацию и дожидается последней правки — после этого сообщение можно заменить отчётом."""
