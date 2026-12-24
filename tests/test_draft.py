@@ -87,10 +87,7 @@ async def test_thinking_lives_in_draft():
         clock.t += 5
         t._frame += 1
         await t._flush(force=True)
-        assert [c["text"] for c in bot.calls] == [
-            "✱ <b>Думаю.</b>\n<i>⏱ 0 с</i>",
-            "✱ <b>Думаю..</b>\n<i>⏱ 5 с</i>",
-        ]
+        assert [c["text"] for c in bot.calls] == ["✱ <b>Думаю.</b>\n⏱ 0 с", "✱ <b>Думаю..</b>\n⏱ 5 с"]
     finally:
         await t.close()
 
