@@ -71,10 +71,10 @@ class ThinkingMessage(Progress):
     # -- отрисовка ---------------------------------------------------------------------
 
     def render(self) -> str:
-        """Как у ИИ-чатов: «Думаю…» с бегущими точками и таймер."""
+        """Как у ИИ-чатов: «Думаю…» с бегущими точками и приглушённый таймер."""
         dots = "." * (self._frame % 3 + 1)
-        seconds = int(self.clock() - self._t0)
-        return f"✱ <b>Думаю{dots}</b>\n⏱ {seconds} с"
+        seconds = int(max(0.0, self.clock() - self._t0) + 0.05)
+        return f"✱ <b>Думаю{dots}</b>\n<i>⏱ {seconds} с</i>"
 
     # -- отправка -------------------------------------------------------------------------
 
@@ -109,13 +109,19 @@ class ThinkingMessage(Progress):
             self._last_text, self._last_edit = text, self.clock()
 
     async def _tick(self) -> None:
+        step = 1
         while not self._closed:
-            await asyncio.sleep(self.interval)
+            wait = self._t0 + step * self.interval - self.clock()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            if self._closed:
+                break
             self._frame += 1
             try:
                 await self._flush(force=True)
             except Exception:  # noqa: BLE001 — анимация не должна ронять разбор
                 log.debug("thinking tick failed", exc_info=True)
+            step = max(step + 1, int(max(0.0, self.clock() - self._t0) / self.interval) + 1)
 
     async def close(self) -> None:
         """Останавливает анимацию и дожидается последней правки — после этого сообщение можно заменить отчётом."""
