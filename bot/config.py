@@ -85,7 +85,7 @@ class Settings(BaseSettings):
 
     # Слежки
     watch_interval: int = 60  # секунд между проверками (HTTP fallback + метрики/контракты)
-    watch_ws: bool = True  # мгновенные ценовые слежки через WebSocket Binance
+    watch_ws: bool = True  # мгновенные ценовые слежки через WebSocket Binance и Bybit
     news_watch_interval: int = 60  # слежка за новостями и листингами — раз в минуту
     dex_watch_interval: int = 180  # «присылать новые токены на DEX» — скан раз в 3 минуты
 
