@@ -13,6 +13,8 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import aiohttp
@@ -39,12 +41,34 @@ def fresh_requests(enabled: bool = True):
         _FRESH.reset(token)
 
 
+def parse_retry_after(value: str | None) -> float | None:
+    """Разбирает заголовок Retry-After (секунды или HTTP-дата) и ограничивает диапазон 1 с … 1 ч."""
+    if not value:
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    seconds: float | None = None
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(raw)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC)
+            seconds = (dt - datetime.now(UTC)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return max(1.0, min(seconds, 3600.0))
+
+
 class HttpError(Exception):
-    def __init__(self, status: int, url: str, body: str = "") -> None:
+    def __init__(self, status: int, url: str, body: str = "", *, retry_after: float | None = None) -> None:
         super().__init__(f"HTTP {status} {url} {body[:120]}")
         self.status = status
         self.url = url
         self.body = body
+        self.retry_after = retry_after
 
 
 def _clean_params(params: dict[str, Any] | None) -> dict[str, str] | None:
@@ -178,7 +202,8 @@ class Http:
             async with session.request(method, url, params=clean, headers=headers, json=json_body) as resp:
                 if resp.status >= 400:
                     body = await resp.text(errors="replace")
-                    raise HttpError(resp.status, url, body)
+                    retry_after = parse_retry_after(resp.headers.get("Retry-After")) if resp.status == 429 else None
+                    raise HttpError(resp.status, url, body, retry_after=retry_after)
                 if as_text:
                     return await resp.text(errors="replace")
                 return await resp.json(content_type=None)
