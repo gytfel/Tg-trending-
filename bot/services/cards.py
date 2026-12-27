@@ -85,9 +85,19 @@ def asset_card(s: Snapshot, g: Snapshot | None) -> AssetCard:
             Tile("Фандинг 8ч", fmt_pct(f[0], digits=4), f"{f[1]} {plural(f[1], 'биржа', 'биржи', 'бирж')}", tone)
         )
     if oi := s.open_interest():
-        ls = s.metric("ls_binance") or s.metric("ls_bybit") or s.metric("ls_okx")
-        tone = "warn" if ls and isinstance(ls.value, (int, float)) and (ls.value >= 2.5 or ls.value <= 0.5) else ""
-        candidates.append(Tile("Открытый интерес", fmt_big(oi[0]), f"L/S {ls.value}" if ls else "", tone))
+        ls_pair = next(
+            (
+                (name, lm)
+                for key, name in (("ls_binance", "Binance"), ("ls_bybit", "Bybit"), ("ls_okx", "OKX"))
+                if (lm := s.metric(key))
+            ),
+            None,
+        )
+        ls_val = ls_pair[1].value if ls_pair else None
+        tone = "warn" if isinstance(ls_val, (int, float)) and (ls_val >= 2.5 or ls_val <= 0.5) else ""
+        candidates.append(
+            Tile("Открытый интерес", fmt_big(oi[0]), f"L/S {ls_val} · {ls_pair[0]}" if ls_pair else "", tone)
+        )
     candidates.append(_fng_tile(g))
     if dvol := s.metric("dvol"):
         pc = s.metric("put_call")
@@ -95,7 +105,10 @@ def asset_card(s: Snapshot, g: Snapshot | None) -> AssetCard:
     dex = s.dex_pairs()
     if dex:
         liq = sum(p.liquidity_usd or 0 for p in dex)
-        candidates.append(Tile("DEX ликвидность", fmt_big(liq), f"{dex[0].dex} · {dex[0].chain}"))
+        dex_parts = [p for p in (dex[0].dex, dex[0].chain) if p]
+        if len(dex_parts) == 2 and dex_parts[0].lower() == dex_parts[1].lower():
+            dex_parts.pop()
+        candidates.append(Tile("DEX ликвидность", fmt_big(liq), " · ".join(dex_parts)))
     for key, label in (("protocol_tvl", "TVL"), ("chain_tvl", "TVL сети")):
         if mt := s.metric(key):
             candidates.append(

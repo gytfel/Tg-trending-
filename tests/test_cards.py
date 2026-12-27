@@ -138,6 +138,28 @@ def test_asset_card_from_snapshot():
     png_ok(render(card, BRAND))
 
 
+def test_asset_card_dedups_dex_chain_and_labels_ls_exchange():
+    from bot.sources.base import Derivatives
+
+    s = Snapshot(
+        asset=Asset(symbol="BTC", name="Bitcoin"),
+        results=[
+            res(Category.CEX, "binance", "Binance", quotes=[Quote(price=76000, volume_24h=1e9)]),
+            res(Category.DERIVATIVES, "binance_futures", derivatives=Derivatives(open_interest_usd=2e9)),
+            res(Category.DERIVATIVES, "bybit_ls", metrics=[Metric("ls_bybit", "L/S Bybit", 2.6)]),
+            res(
+                Category.DEX,
+                dex_pairs=[DexPair("thorchain", "thorchain", "p1", "BTC", price_usd=76000, liquidity_usd=1e7)],
+            ),
+        ],
+    )
+    card = cards.asset_card(s, None)
+    tiles = {t.label: t for t in card.tiles}
+    assert tiles["Открытый интерес"].sub == "L/S 2.6 · Bybit"
+    assert tiles["Открытый интерес"].tone == "warn"
+    assert tiles["DEX ликвидность"].sub == "thorchain"
+
+
 def test_contract_card_flags():
     token = Asset(symbol="PEPE", name="Pepe", contract="0x" + "a" * 40, chain="ethereum")
     s = Snapshot(
