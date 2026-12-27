@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -568,3 +568,14 @@ class Database:
             (since, limit),
         )
         return [r["symbol"] for r in rows]
+
+    # -- обслуживание ----------------------------------------------------------------
+
+    async def prune(self, *, queries_days: int = 30, alerts_days: int = 14) -> tuple[int, int]:
+        """Удаляет старую историю запросов и отправленных алертов, чтобы БД не росла бесконечно."""
+        now = datetime.now(UTC)
+        q_cutoff = (now - timedelta(days=queries_days)).strftime("%Y-%m-%dT%H:%M:%S")
+        a_cutoff = (now - timedelta(days=alerts_days)).strftime("%Y-%m-%dT%H:%M:%S")
+        deleted_q = await self._driver.execute("DELETE FROM queries WHERE created_at < ?", (q_cutoff,))
+        deleted_a = await self._driver.execute("DELETE FROM alerts WHERE created_at < ?", (a_cutoff,))
+        return deleted_q, deleted_a
