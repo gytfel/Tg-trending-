@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 PRICE_CHAIN = ("binance", "bybit", "okx", "coinbase", "kucoin", "gate", "mexc", "bitget", "cryptocompare")
 DERIV_CHAIN = ("binance_futures", "bybit_linear", "okx_swap", "bitget_futures", "gate_futures")
-DEX_CHAIN = ("dexscreener", "geckoterminal", "jupiter")
+DEX_CHAIN = ("dexscreener", "geckoterminal", "jupiter", "raydium", "stonfi")
 
 
 def _err_label(exc: BaseException) -> str | None:
