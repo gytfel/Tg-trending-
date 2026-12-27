@@ -6,6 +6,7 @@ import asyncio
 from datetime import UTC, datetime
 
 from bot.sources.base import (
+    TON_RE,
     Category,
     Ctx,
     DexPair,
@@ -284,11 +285,110 @@ async def dexscreener_boosts(ctx: Ctx):
     return Metric(key="dex_boosted", label="Продвигаемые на DexScreener", value=" · ".join(symbols[:7]))
 
 
+_USD_STABLES = {"USDC", "USDT", "USDS", "USD1", "PYUSD"}
+
+
+@source(
+    "raydium",
+    "Raydium",
+    category=Category.DEX,
+    scope=Scope.CONTRACT,
+    homepage="https://raydium.io",
+    when=lambda a: a.is_solana,
+)
+async def raydium(ctx: Ctx):
+    mint = ctx.contract
+    d = await ctx.http.get_json(
+        "https://api-v3.raydium.io/pools/info/mint",
+        {
+            "mint1": mint,
+            "poolType": "all",
+            "poolSortField": "liquidity",
+            "sortType": "desc",
+            "pageSize": 5,
+            "page": 1,
+        },
+        ttl=120,
+    )
+    if not isinstance(d, dict) or not d.get("success", False):
+        raise NoData("нет пулов")
+    raw_data = d.get("data")
+    rows = raw_data.get("data") if isinstance(raw_data, dict) else raw_data
+    if not isinstance(rows, list) or not rows:
+        raise NoData("нет пулов")
+    need_fallback = any(
+        str(
+            (p.get("mintB") or {}).get("symbol", "")
+            if (p.get("mintA") or {}).get("address") == mint
+            else (p.get("mintA") or {}).get("symbol", "")
+        ).upper()
+        not in _USD_STABLES
+        for p in rows[:5]
+    )
+    fallback_price: float | None = None
+    if need_fallback:
+        try:
+            pr = await ctx.http.get_json("https://api-v3.raydium.io/mint/price", {"mints": mint}, ttl=30)
+            pdata = pr.get("data") if isinstance(pr, dict) else None
+            fallback_price = num(pdata.get(mint)) if isinstance(pdata, dict) else None
+        except Exception:  # noqa: BLE001 — fallback цена необязательна при наличии пулов
+            fallback_price = None
+    pairs: list[DexPair] = []
+    for p in rows[:5]:
+        ma, mb = p.get("mintA") or {}, p.get("mintB") or {}
+        is_a = ma.get("address") == mint
+        base = ma if is_a else mb
+        quote = mb if is_a else ma
+        raw_price = num(p.get("price"))
+        price_usd: float | None = None
+        if str(quote.get("symbol", "")).upper() in _USD_STABLES and raw_price and raw_price > 0:
+            price_usd = raw_price if is_a else (1.0 / raw_price)
+        elif fallback_price is not None:
+            price_usd = fallback_price
+        day = p.get("day") or {}
+        vol_24h = num(day.get("volume")) or num(p.get("volumeDay")) or num(p.get("volume"))
+        pairs.append(
+            DexPair(
+                chain="solana",
+                dex="raydium",
+                pair_address=str(p.get("id", "")),
+                base_symbol=str(base.get("symbol", "")),
+                base_address=str(base.get("address", "")) or mint,
+                price_usd=price_usd,
+                liquidity_usd=num(p.get("tvl")),
+                volume_24h=vol_24h,
+            )
+        )
+    pairs.sort(key=lambda x: x.liquidity_usd or 0, reverse=True)
+    return pairs
+
+
+@source(
+    "stonfi",
+    "STON.fi",
+    category=Category.DEX,
+    scope=Scope.CONTRACT,
+    homepage="https://ston.fi",
+    when=lambda a: a.chain == "ton" or bool(a.contract and TON_RE.match(a.contract)),
+)
+async def stonfi(ctx: Ctx):
+    d = await ctx.http.get_json(f"https://api.ston.fi/v1/assets/{ctx.contract}", ttl=60)
+    asset = d.get("asset") if isinstance(d, dict) else None
+    if not isinstance(asset, dict):
+        raise NoData("нет токена")
+    price = num(asset.get("dex_price_usd")) or num(asset.get("third_party_price_usd"))
+    return Market(price=need(price))
+
+
 # --- в каталоге, ещё не подключены ---------------------------------------------
-planned("pumpfun", "Pump.fun", Category.DEX, "https://pump.fun", note="бондинг-кривая, неофициальный API")
-planned("raydium", "Raydium", Category.DEX, "https://raydium.io")
-planned("stonfi", "STON.fi", Category.DEX, "https://ston.fi", note="TON")
-planned("dedust", "DeDust", Category.DEX, "https://dedust.io", note="TON")
+planned(
+    "pumpfun",
+    "Pump.fun",
+    Category.DEX,
+    "https://pump.fun",
+    note="frontend-api закрыт Cloudflare; нужен ключ / индексатор",
+)
+planned("dedust", "DeDust", Category.DEX, "https://dedust.io", note="TON; /v2/pools без фильтра по токену")
 planned("oneinch", "1inch", Category.DEX, "https://1inch.io", key="ONEINCH_API_KEY")
 planned("zerox", "0x", Category.DEX, "https://0x.org", key="ZEROX_API_KEY")
 planned("uniswap_subgraph", "Uniswap Subgraph", Category.DEX, "https://thegraph.com", key="THEGRAPH_API_KEY")
