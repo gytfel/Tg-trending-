@@ -164,7 +164,7 @@ async def sources_screen(event: Message | CallbackQuery, svc: Services) -> None:
 
 @router.message(Command("stats"))
 async def admin_stats(message: Message, svc: Services) -> None:
-    if message.from_user.id not in svc.settings.admins:
+    if not is_admin_here(message, svc):
         return
     paused = len(svc.health.paused()) if svc.health else 0
     ai_paused = svc.ai_health.paused() if svc.ai_health else {}
@@ -191,7 +191,7 @@ def ai_problems(svc: Services) -> str:
 @router.message(Command("health"))
 async def admin_health(message: Message, svc: Services) -> None:
     """🩺 Здоровье источников — только для админов."""
-    if message.from_user.id not in svc.settings.admins or svc.health is None:
+    if not is_admin_here(message, svc) or svc.health is None:
         return
     await message.answer(health_report.render(svc.health, svc.registry, svc.settings.timezone))
 

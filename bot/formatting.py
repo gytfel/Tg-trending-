@@ -6,6 +6,7 @@ import html
 import math
 import re
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 NBSP = " "  # узкий неразрывный пробел для разрядов
 
@@ -16,6 +17,22 @@ def esc(text: object) -> str:
 
 def esc_attr(text: object) -> str:
     return html.escape(str(text), quote=True)
+
+
+def safe_url(url: str | None) -> str | None:
+    """Пропускает только http/https-ссылки (отсекает javascript:, tg:, file: и мусор)."""
+    if not url:
+        return None
+    raw = str(url).strip()
+    if not raw or any(ch in raw for ch in ("\r", "\n", "\x00")):
+        return None
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        return None
+    return raw
 
 
 def _group(n: float, decimals: int) -> str:
