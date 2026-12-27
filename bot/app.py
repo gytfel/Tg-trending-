@@ -37,6 +37,7 @@ from bot.services.quota import Quota
 from bot.services.swarm import Swarm
 from bot.services.trending import Trending
 from bot.services.watches import Watcher
+from bot.services.ws_prices import BinancePriceStream
 from bot.sources.health import Health
 from bot.sources.http import Http
 from bot.sources.providers import announcements
@@ -300,9 +301,10 @@ async def main(*, mode_override: str | None = None) -> None:
 
     tasks: list[asyncio.Task] = []
     if mode in ("all", "worker"):
+        watcher = Watcher(bot, svc.db, svc.prices, settings.watch_interval)
         tasks.extend(
             [
-                asyncio.create_task(Watcher(bot, svc.db, svc.prices, settings.watch_interval).run()),
+                asyncio.create_task(watcher.run()),
                 asyncio.create_task(
                     NewsWatcher(
                         bot,
@@ -322,6 +324,8 @@ async def main(*, mode_override: str | None = None) -> None:
                 asyncio.create_task(_prune_loop(svc.db)),
             ]
         )
+        if settings.watch_ws:
+            tasks.append(asyncio.create_task(BinancePriceStream(watcher, svc.db).run()))
     if mode in ("all", "updates") and settings.health_report and settings.admins and svc.health is not None:
         # раз в сутки — сводка админам: что ломалось, что вернулось, что не работает дольше суток
         tasks.append(asyncio.create_task(HealthReporter(bot, svc.health, svc.registry, settings.admins).run()))
