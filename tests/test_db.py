@@ -205,6 +205,16 @@ async def test_postgres_driver_end_to_end():
         assert (await db.tg_channel_overrides())["forklog"] == ("ForkLog", True)
         await db.log_query(1, "SOL")
         assert (await Trending(db).top(4))[0] == ("SOL", True)
+        await db._driver.execute(
+            "INSERT INTO queries (user_id, symbol, created_at) VALUES (?, ?, ?)", (1, "OLD", "2020-01-01T00:00:00")
+        )
+        await db._driver.execute(
+            "INSERT INTO alerts (user_id, key, symbol, created_at) VALUES (?, ?, ?, ?)",
+            (1, "old:1", "BTC", "2020-01-01T00:00:00"),
+        )
+        assert await db.prune() == (1, 1)
+        assert await db.prune() == (0, 0)
+        assert (await Trending(db).top(4))[0] == ("SOL", True)
     finally:
         await db.close()
         assert pool.closed

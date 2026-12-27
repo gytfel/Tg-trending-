@@ -18,11 +18,13 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 AUTH, RATE, NETWORK, FORMAT, SERVER, OTHER = "auth", "rate", "network", "format", "server", "other"
+_RETRY_AFTER = re.compile(r"retry-after\s+(\d+(?:\.\d+)?)s", re.IGNORECASE)
 
 
 def classify(error: str) -> str:
@@ -129,8 +131,10 @@ class Health:
             st.since = now
         st.fails += 1
         st.error, st.kind = err, classify(err)
-        if st.kind == RATE:  # не сломан, просто просим часто — короткая пауза
-            st.paused_until = now + self.rate_pause
+        if st.kind == RATE:  # не сломан, просто просим часто — ждём Retry-After или короткую паузу
+            m = _RETRY_AFTER.search(err)
+            wait = min(max(float(m.group(1)), 1.0), self.max_pause) if m else self.rate_pause
+            st.paused_until = now + wait
             return
         limit = self.auth_limit if st.kind == AUTH else self.fail_limit
         if st.probation or st.fails >= limit:

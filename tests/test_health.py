@@ -159,3 +159,80 @@ async def test_daily_reporter_sends_only_when_due(registry):
     assert await rep.maybe_send() and {c for c, _ in sent} == {7, 8}
     clock.t += 3601
     assert not await rep.maybe_send()  # новых событий нет, а пауза ещё короче суток — молчим
+
+
+def test_retry_after_parsing_and_health_pause():
+    from datetime import UTC, datetime, timedelta
+    from email.utils import format_datetime
+
+    from bot.sources.http import parse_retry_after
+
+    assert parse_retry_after(None) is None
+    assert parse_retry_after("15") == 15.0
+    assert parse_retry_after("0") == 1.0
+    assert parse_retry_after("99999") == 3600.0
+    future = format_datetime(datetime.now(UTC) + timedelta(seconds=45), usegmt=True)
+    parsed = parse_retry_after(future)
+    assert parsed is not None and 40 <= parsed <= 46
+
+    h, clock = make()
+    h.record([("coingecko", "HTTP 429 (retry-after 12s)")])
+    assert h.is_paused("coingecko")
+    clock.t += 13
+    assert not h.is_paused("coingecko")
+
+    h.record([("binance", "HTTP 429")])  # без заголовка — прежняя пауза 5 мин
+    clock.t += 60
+    assert h.is_paused("binance")
+    clock.t += 250
+    assert not h.is_paused("binance")
+
+
+async def test_collector_propagates_retry_after(registry):
+    from bot.sources.base import Asset
+    from bot.sources.collector import collect
+    from bot.sources.http import HttpError
+    from tests.conftest import FakeHttp
+
+    http = FakeHttp().add("api.coingecko.com", HttpError(429, "cg", "limit", retry_after=18.4))
+    btc = Asset(symbol="BTC", coingecko_id="bitcoin")
+    srcs = [registry.get("coingecko")]
+    h, clock = make()
+    snap = await collect(http, srcs, btc, health=h, deadline=3)
+    assert snap.failed.get("coingecko") == "HTTP 429 (retry-after 18s)"
+    assert h.is_paused("coingecko")
+    clock.t += 19
+    assert not h.is_paused("coingecko")
+
+
+async def test_dexscreener_boosts_fetches_chains_in_parallel(registry):
+    import asyncio
+
+    from bot.sources.base import Ctx
+    from bot.sources.providers.dex import dexscreener_boosts
+    from tests.conftest import FakeHttp
+
+    in_flight = 0
+    peak = 0
+
+    class ParallelHttp(FakeHttp):
+        async def get_json(self, url, params=None, **kw):
+            nonlocal in_flight, peak
+            if "token-boosts" in url:
+                return [
+                    {"chainId": "solana", "tokenAddress": "s1"},
+                    {"chainId": "base", "tokenAddress": "b1"},
+                    {"chainId": "ethereum", "tokenAddress": "e1"},
+                ]
+            in_flight += 1
+            peak = max(peak, in_flight)
+            await asyncio.sleep(0.03)
+            in_flight -= 1
+            if "base" in url:
+                raise RuntimeError("base failed")
+            sym = "SOLX" if "solana" in url else "ETHX"
+            return [{"baseToken": {"symbol": sym}}]
+
+    res = await dexscreener_boosts(Ctx(ParallelHttp(), None))
+    assert peak == 3
+    assert "SOLX" in res.value and "ETHX" in res.value

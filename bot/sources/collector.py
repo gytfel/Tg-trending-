@@ -244,6 +244,8 @@ async def _run_one(src: DataSource, http: Http, asset: Asset | None, timeout: fl
     except HttpError as e:
         if e.status in (400, 404):  # чаще всего «такой пары нет»
             return src, None, None
+        if e.status == 429 and e.retry_after is not None:
+            return src, None, f"HTTP 429 (retry-after {int(round(e.retry_after))}s)"
         return src, None, f"HTTP {e.status}"
     except (KeyError, IndexError, TypeError, ValueError) as e:
         log.debug("source %s: bad payload: %r", src.id, e)

@@ -319,6 +319,7 @@ async def main(*, mode_override: str | None = None) -> None:
                         bot, svc.db, svc.http, svc.registry, svc.health, interval=settings.dex_watch_interval
                     ).run()
                 ),
+                asyncio.create_task(_prune_loop(svc.db)),
             ]
         )
     if mode in ("all", "updates") and settings.health_report and settings.admins and svc.health is not None:
@@ -351,6 +352,18 @@ async def main(*, mode_override: str | None = None) -> None:
             await svc.hub.close()
         await svc.db.close()
         await bot.session.close()
+
+
+async def _prune_loop(db: Database, interval: float = 24 * 3600) -> None:
+    """Раз в сутки чистит старые записи queries (30 дн) и alerts (14 дн)."""
+    while True:
+        try:
+            dq, da = await db.prune()
+            if dq or da:
+                log.info("db prune: removed %d queries, %d alerts", dq, da)
+        except Exception:  # noqa: BLE001 — фоновая чистка не должна ронять бота
+            log.exception("db prune failed")
+        await asyncio.sleep(interval)
 
 
 def run(mode: str | None = None) -> None:
