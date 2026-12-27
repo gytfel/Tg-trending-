@@ -25,7 +25,20 @@ log = logging.getLogger(__name__)
 
 DEFAULT_UA = "Mozilla/5.0 (compatible; TgTrendingBot/0.1; +https://github.com/gytfel/Tg-trending-)"
 MAX_HEADER = 64 * 1024
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024  # защита от OOM на гигантских/бесконечных ответах
 _FRESH: ContextVar[bool] = ContextVar("http_fresh", default=False)
+
+
+async def _read_limited(resp: aiohttp.ClientResponse, url: str, max_bytes: int) -> bytes:
+    """Читает тело ответа чанками с жёстким лимитом размера."""
+    if resp.content_length is not None and resp.content_length > max_bytes:
+        raise HttpError(413, url, f"response too large (>{max_bytes} bytes)")
+    buf = bytearray()
+    async for chunk in resp.content.iter_chunked(65536):
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            raise HttpError(413, url, f"response too large (>{max_bytes} bytes)")
+    return bytes(buf)
 
 
 @contextmanager
@@ -85,6 +98,7 @@ class Http:
         limit: int = 64,
         user_agent: str = DEFAULT_UA,
         max_cache_items: int = 4000,
+        max_bytes: int = MAX_RESPONSE_BYTES,
         cache: Cache | None = None,
     ) -> None:
         self._timeout = timeout
@@ -94,6 +108,7 @@ class Http:
         self._cache: OrderedDict[str, tuple[float, Any]] = OrderedDict()
         self._inflight: dict[str, asyncio.Task[Any]] = {}
         self._max_items = max_cache_items
+        self._max_bytes = max_bytes
         self._shared = cache
 
     # -- сессия ---------------------------------------------------------------
@@ -201,12 +216,15 @@ class Http:
             session = await self.session()
             async with session.request(method, url, params=clean, headers=headers, json=json_body) as resp:
                 if resp.status >= 400:
-                    body = await resp.text(errors="replace")
+                    raw_err = await resp.content.read(min(self._max_bytes, 65536))
+                    body = raw_err.decode(resp.charset or "utf-8", errors="replace")
                     retry_after = parse_retry_after(resp.headers.get("Retry-After")) if resp.status == 429 else None
                     raise HttpError(resp.status, url, body, retry_after=retry_after)
+                raw = await _read_limited(resp, url, self._max_bytes)
+                text = raw.decode(resp.charset or "utf-8", errors="replace")
                 if as_text:
-                    return await resp.text(errors="replace")
-                return await resp.json(content_type=None)
+                    return text
+                return json.loads(text)
 
         return await self.memo(key, ttl, factory)
 

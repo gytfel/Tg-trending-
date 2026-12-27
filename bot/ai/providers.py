@@ -267,6 +267,12 @@ class OpenAICompatProvider(Provider):
             {"type": "image_url", "image_url": {"url": f"data:{im.media_type};base64,{im.b64}"}} for im in images
         ]
 
+    def _redact(self, text: str) -> str:
+        out = text
+        if self.api_key and len(self.api_key) >= 6:
+            out = out.replace(self.api_key, "***")
+        return re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._\-+/=]{8,}", r"\1***", out)
+
     async def complete(self, model, system, prompt, *, max_tokens, effort=None, schema=None, images=()) -> str:
         body: dict[str, Any] = {
             "model": model,
@@ -287,7 +293,7 @@ class OpenAICompatProvider(Provider):
         try:
             async with session.post(f"{self.base_url}/chat/completions", json=body, headers=headers) as resp:
                 if resp.status >= 400:
-                    detail = (await resp.text(errors="replace"))[:600]
+                    detail = self._redact((await resp.text(errors="replace"))[:600])
                     log.warning("%s %s: HTTP %s %s", self.name, model, resp.status, detail)
                     raise AIError(f"HTTP {resp.status}", status=resp.status, body=detail)
                 data = await resp.json(content_type=None)
@@ -325,7 +331,7 @@ class OpenAICompatProvider(Provider):
         try:
             async with session.post(f"{self.base_url}/chat/completions", json=body, headers=headers) as resp:
                 if resp.status >= 400:
-                    detail = (await resp.text(errors="replace"))[:600]
+                    detail = self._redact((await resp.text(errors="replace"))[:600])
                     log.warning("%s %s: HTTP %s %s", self.name, model, resp.status, detail)
                     raise AIError(f"HTTP {resp.status}", status=resp.status, body=detail)
                 async for line in resp.content:
