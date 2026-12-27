@@ -77,8 +77,11 @@ def clean(text: str | None) -> str:
 
 
 def parse_feed(xml_text: str, source_name: str) -> list[NewsItem]:
-    """RSS 2.0 и Atom. DOCTYPE вырезаем — никаких внешних сущностей."""
-    root = ET.fromstring(_DOCTYPE.sub("", xml_text).strip())
+    """RSS 2.0 и Atom. DOCTYPE/ENTITY вырезаем; если после очистки они остались (обход regex) — отклоняем."""
+    cleaned = _DOCTYPE.sub("", xml_text)
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", cleaned, re.I):
+        raise ValueError("unsafe XML DTD/ENTITY")
+    root = ET.fromstring(cleaned.strip())
     out: list[NewsItem] = []
     for item in root.iter("item"):
         title = clean(item.findtext("title"))

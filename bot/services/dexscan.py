@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
 from bot.db import Database, Watch
-from bot.formatting import esc, esc_attr, fmt_big, fmt_pct, plural
+from bot.formatting import esc, esc_attr, fmt_big, fmt_pct, plural, safe_url
 from bot.services import scamcheck
 from bot.services.scamcheck import GREEN, ORANGE, RED, UNKNOWN, ScamCheck
 from bot.sources.base import Asset, Category, DexPair, SourceResult, num
@@ -336,9 +336,11 @@ def _why(f: Found) -> str:
 
 def _item(i: int, f: Found, now: datetime) -> str:
     p = f.pool
+    url = safe_url(p.link)
+    link = f' · <a href="{esc_attr(url)}">график</a>' if url else ""
     head = (
         f"{i}. {f.check.icon if f.check else '⚪'} <b>{esc(p.symbol)}</b> · {chain_label(p.pair.chain)} · "
-        f'{_age(p.age(now))} · <a href="{esc_attr(p.link)}">график</a>'
+        f"{_age(p.age(now))}{link}"
     )
     trades = f"покупок {p.buys_1h} · продаж {p.sells_1h} за час"
     return "\n".join([head, _stats(p), trades, _why(f), f"<code>{esc(p.contract or '')}</code>"])
@@ -391,18 +393,18 @@ def buttons(s: Scan) -> list[tuple[str, str]]:
 def render_alert(f: Found, now: datetime | None = None) -> str:
     now = now or datetime.now(UTC)
     p = f.pool
-    return "\n".join(
-        [
-            "🧪 <b>Новый токен прошёл скам-чек</b>",
-            f"🟢 <b>{esc(p.symbol)}</b> · {chain_label(p.pair.chain)} · пулу {_age(p.age(now))}",
-            _stats(p),
-            f"покупок {p.buys_1h} · продаж {p.sells_1h} за час",
-            f"<code>{esc(p.contract or '')}</code>",
-            f'<a href="{esc_attr(p.link)}">График на GeckoTerminal</a>',
-            "",
-            f"<i>{DISCLAIMER}</i>",
-        ]
-    )
+    url = safe_url(p.link)
+    lines = [
+        "🧪 <b>Новый токен прошёл скам-чек</b>",
+        f"🟢 <b>{esc(p.symbol)}</b> · {chain_label(p.pair.chain)} · пулу {_age(p.age(now))}",
+        _stats(p),
+        f"покупок {p.buys_1h} · продаж {p.sells_1h} за час",
+        f"<code>{esc(p.contract or '')}</code>",
+    ]
+    if url:
+        lines.append(f'<a href="{esc_attr(url)}">График на GeckoTerminal</a>')
+    lines.extend(["", f"<i>{DISCLAIMER}</i>"])
+    return "\n".join(lines)
 
 
 def worth_push(f: Found, now: datetime) -> bool:
