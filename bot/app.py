@@ -236,6 +236,10 @@ async def _wait_stop() -> None:
 async def _run_webhook(dp: Dispatcher, bot: Bot, settings: Settings) -> None:
     app, public_url, route_path = build_webhook_app(dp, bot, settings)
     secret = settings.webhook_secret.strip() or None
+    if not secret and not settings.webhook_allow_insecure:
+        raise ValueError(
+            "WEBHOOK_SECRET обязателен при включённом WEBHOOK_URL (или задай WEBHOOK_ALLOW_INSECURE=true для тестов)"
+        )
     if not secret:
         log.warning("WEBHOOK_SECRET пуст — входящие запросы на webhook принимаются без проверки секретного заголовка")
     runner = web.AppRunner(app, access_log=None)

@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from bot.formatting import ago, esc, esc_attr, fmt_num, fmt_pct, fmt_price
+from bot.formatting import ago, esc, esc_attr, fmt_num, fmt_pct, fmt_price, safe_url
 from bot.sources.base import NewsItem, num
 from bot.sources.http import Http
 from bot.sources.providers.news import google_coin_news
@@ -209,7 +209,9 @@ def render(d: TopicData) -> str:
         for n in d.news:
             title = n.title if len(n.title) <= 140 else n.title[:137] + "…"
             meta = ", ".join(x for x in (esc(n.source), ago(n.published)) if x)
-            lines.append(f'• <a href="{esc_attr(n.url)}">{esc(title)}</a>' + (f" — {meta}" if meta else ""))
+            url = safe_url(n.url)
+            head = f'<a href="{esc_attr(url)}">{esc(title)}</a>' if url else esc(title)
+            lines.append(f"• {head}" + (f" — {meta}" if meta else ""))
     else:
         lines.append("\nСвежих новостей по теме за двое суток не нашлось.")
     return "\n".join(lines)
