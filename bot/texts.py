@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from bot.db import Skill, User
-from bot.formatting import esc, esc_attr, plural, progress_bar
+from bot.formatting import esc, esc_attr, plural, progress_bar, safe_url
 from bot.services.quota import QuotaStatus
 from bot.sources.base import CATEGORY_META, Category
 
@@ -327,8 +327,8 @@ def help_text(
         "Слежки работают без лимита.</blockquote>",
         f"<i>Сейчас работает: {ai_line}{' · /sources — все источники' if admin else ''}. Не финансовый совет.</i>",
     ]
-    if rules_url:
-        parts.append(f'<a href="{esc_attr(rules_url)}">Правила использования</a>')
+    if safe := safe_url(rules_url):
+        parts.append(f'<a href="{esc_attr(safe)}">Правила использования</a>')
     return "\n\n".join(parts)
 
 
