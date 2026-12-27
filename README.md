@@ -355,7 +355,7 @@ sudo --preserve-env=BOT_TOKEN,ANTHROPIC_API_KEY,ADMIN_IDS bash install.sh
 | `tg-trending status` | работает ли бот |
 | `tg-trending logs` | логи в реальном времени (выход — Ctrl+C) |
 | `tg-trending restart` / `stop` / `start` | перезапуск, остановка, запуск |
-| `tg-trending config` | открыть `.env` в редаре и перезапустить |
+| `tg-trending config` | открыть `.env` в редакторе и перезапустить |
 | `tg-trending update` | подтянуть новую версию с GitHub и перезапустить |
 | `tg-trending probe BTC` | проверить источники данных с сервера |
 | `tg-trending uninstall` | удалить сервис (код и база останутся) |
