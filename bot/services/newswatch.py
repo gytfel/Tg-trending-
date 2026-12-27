@@ -31,7 +31,7 @@ import aiohttp
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
 from bot.db import Database, Watch
-from bot.formatting import ago, esc, esc_attr, fmt_price, plural
+from bot.formatting import ago, esc, esc_attr, fmt_price, plural, safe_url
 from bot.services.watches import ALL_LISTINGS, NEWS_KINDS
 from bot.sources.base import Asset, NewsItem, NoData, num
 from bot.sources.collector import NOT_IN_TOP
@@ -469,7 +469,8 @@ def format_summary(raw: str) -> str:
 def render_story(st: Story, price: float | None, summary: str | None = None) -> str:
     lead = st.lead
     title = esc(lead.title if len(lead.title) <= 200 else lead.title[:197] + "…")
-    link = f'<a href="{esc_attr(lead.url)}">{title}</a>' if lead.url else title
+    url = safe_url(lead.url)
+    link = f'<a href="{esc_attr(url)}">{title}</a>' if url else title
     src = st.sources
     who = ", ".join(esc(s) for s in src[:4]) + (f" и ещё {len(src) - 4}" if len(src) > 4 else "")
     count = f" — {len(src)} {plural(len(src), 'источник', 'источника', 'источников')}" if len(src) > 1 else ""
