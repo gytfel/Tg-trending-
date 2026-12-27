@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from bot.db import Skill
-from bot.formatting import ago, esc, esc_attr, fmt_big, fmt_pct, fmt_price, html_prefix, plural
+from bot.formatting import ago, esc, esc_attr, fmt_big, fmt_pct, fmt_price, html_prefix, plural, safe_url
 from bot.services import scamcheck
 from bot.services import ta as tech
 from bot.services.prose import visible_len
@@ -142,7 +142,8 @@ def _headlines(items) -> list[str]:
     for n in items:
         t = n.title if len(n.title) <= 100 else n.title[:97] + "…"
         meta = ", ".join(x for x in (esc(n.source), ago(n.published)) if x)
-        title = f'<a href="{esc_attr(n.url)}">{esc(t)}</a>' if n.url else esc(t)
+        url = safe_url(n.url)
+        title = f'<a href="{esc_attr(url)}">{esc(t)}</a>' if url else esc(t)
         lines.append(f"• {title}" + (f" — {meta}" if meta else ""))
     return lines
 
