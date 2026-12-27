@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from collections import defaultdict
 from collections.abc import Iterable
@@ -25,10 +26,12 @@ from bot.sources.base import is_contract, num
 log = logging.getLogger(__name__)
 
 WS_URL = "wss://stream.binance.com:9443/stream"
+_TICKER_RE = re.compile(r"^[A-Z0-9]{1,15}$")
 
 
 def ws_stream_url(symbols: Iterable[str], base_url: str = WS_URL) -> str:
-    streams = "/".join(f"{s.lower()}usdt@miniTicker" for s in sorted({x.upper() for x in symbols if x}))
+    clean = sorted({s for x in symbols if (s := (x or "").strip().upper()) and _TICKER_RE.match(s)})
+    streams = "/".join(f"{s.lower()}usdt@miniTicker" for s in clean)
     return f"{base_url}?streams={streams}"
 
 
@@ -74,8 +77,9 @@ class BinancePriceStream:
         rows = await self.db.active_watches()
         grouped: dict[str, list[Watch]] = defaultdict(list)
         for w in rows:
-            if w.kind in PRICE_KINDS and not is_contract(w.symbol):
-                grouped[w.symbol.upper()].append(w)
+            sym = (w.symbol or "").strip().upper()
+            if w.kind in PRICE_KINDS and not is_contract(w.symbol) and _TICKER_RE.match(sym):
+                grouped[sym].append(w)
         syms = sorted(grouped)[: self.max_streams]
         self._watches = {s: grouped[s] for s in syms}
         return syms

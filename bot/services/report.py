@@ -14,6 +14,7 @@ from bot.formatting import (
     fmt_pct,
     fmt_price,
     plural,
+    safe_url,
 )
 from bot.sources.base import CATEGORY_META, Category, Metric, Security
 from bot.sources.collector import Snapshot
@@ -207,8 +208,8 @@ def contract_section(snap: Snapshot) -> str:
         oldest = min((p.created_at for p in dex if p.created_at), default=None)
         if oldest:
             lines.append(f"⏳ Первый пул создан {ago(oldest)} назад · {esc(best.dex)}")
-        if best.url:
-            lines.append(f'🔗 <a href="{esc_attr(best.url)}">График на DexScreener</a>')
+        if best.url and (url := safe_url(best.url)):
+            lines.append(f'🔗 <a href="{esc_attr(url)}">График на DexScreener</a>')
 
     risk, flags, holders = merge_security(snap.security())
     holder_parts = []
@@ -320,7 +321,9 @@ def news_block(snap: Snapshot, limit: int = 3) -> str:
     for n in items:
         title = n.title if len(n.title) <= 110 else n.title[:107] + "…"
         meta = _join([esc(n.source), ago(n.published)], ", ")
-        rows.append(f'• <a href="{esc_attr(n.url)}">{esc(title)}</a> — {meta}')
+        url = safe_url(n.url)
+        link = f'<a href="{esc_attr(url)}">{esc(title)}</a>' if url else esc(title)
+        rows.append(f"• {link} — {meta}")
     return "\n".join(rows)
 
 

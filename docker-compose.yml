@@ -17,7 +17,7 @@ services:
     environment:
       POSTGRES_DB: tg_trending
       POSTGRES_USER: tgbot
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Укажите POSTGRES_PASSWORD в .env}
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:

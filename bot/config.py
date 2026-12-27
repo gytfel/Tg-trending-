@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     webhook_url: str = ""  # https://bot.example.com или полный https://bot.example.com/webhook
     webhook_path: str = "/webhook"
     webhook_secret: str = ""  # секрет заголовка X-Telegram-Bot-Api-Secret-Token
+    webhook_allow_insecure: bool = False  # разрешить webhook без WEBHOOK_SECRET (только для локальных тестов)
     webhook_drop_pending: bool = False
     web_host: str = "0.0.0.0"
     web_port: int = 8080
