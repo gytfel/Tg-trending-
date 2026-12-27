@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 
 from bot.sources.base import (
@@ -261,13 +262,24 @@ async def dexscreener_boosts(ctx: Ctx):
     by_chain: dict[str, list[str]] = {}
     for b in top:
         by_chain.setdefault(b.get("chainId", ""), []).append(b.get("tokenAddress", ""))
+
+    async def fetch_chain(chain: str, addrs: list[str]):
+        return await ctx.http.get_json(f"https://api.dexscreener.com/tokens/v1/{chain}/{','.join(addrs)}", ttl=600)
+
+    results = await asyncio.gather(*(fetch_chain(c, a) for c, a in by_chain.items()), return_exceptions=True)
     symbols: list[str] = []
-    for chain, addrs in by_chain.items():
-        pairs = await ctx.http.get_json(f"https://api.dexscreener.com/tokens/v1/{chain}/{','.join(addrs)}", ttl=600)
-        for p in pairs if isinstance(pairs, list) else []:
+    first_err: BaseException | None = None
+    for res in results:
+        if isinstance(res, BaseException):
+            if first_err is None:
+                first_err = res
+            continue
+        for p in res if isinstance(res, list) else []:
             sym = str((p.get("baseToken") or {}).get("symbol", ""))
             if sym and sym not in symbols:
                 symbols.append(sym)
+    if not symbols and first_err is not None:
+        raise first_err
     first(symbols, "символы")
     return Metric(key="dex_boosted", label="Продвигаемые на DexScreener", value=" · ".join(symbols[:7]))
 
