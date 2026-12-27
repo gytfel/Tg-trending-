@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections import defaultdict
 from collections.abc import Iterable
 
@@ -117,14 +118,19 @@ class BinancePriceStream:
                     async with session.ws_connect(url, heartbeat=20.0) as ws:
                         backoff = 2.0
                         active_set = set(symbols)
+                        next_refresh = time.monotonic() + self.refresh
                         while True:
-                            try:
-                                msg = await asyncio.wait_for(ws.receive(), timeout=self.refresh)
-                            except TimeoutError:
+                            now = time.monotonic()
+                            if now >= next_refresh:
                                 latest = set(await self.load_watches())
                                 if latest != active_set:
                                     log.info("binance ws watch set changed (%d -> %d)", len(active_set), len(latest))
                                     break
+                                next_refresh = now + self.refresh
+                            wait = max(0.1, next_refresh - time.monotonic())
+                            try:
+                                msg = await asyncio.wait_for(ws.receive(), timeout=wait)
+                            except TimeoutError:
                                 continue
                             if msg.type == aiohttp.WSMsgType.TEXT:
                                 await self.handle_message(msg.data)
